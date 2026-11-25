@@ -139,14 +139,18 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
   text-align:center;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
 }
 .book .spine-title.sm{font-size:6px}
-.book .prog{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(0,0,0,.34);box-shadow:0 -1px 0 rgba(0,0,0,.3)}
+.book .prog{position:absolute;left:0;right:0;bottom:0;height:7px;background:rgba(8,9,12,.55);
+  box-shadow:0 -1px 0 rgba(0,0,0,.55), inset 0 1px 0 rgba(0,0,0,.4)}
 .book .prog i{display:block;height:100%;background:var(--lavender);
-  box-shadow:0 0 5px rgba(154,143,201,.65), inset 0 1px 0 rgba(255,255,255,.35)}
-[data-theme="light"] .book .prog i{box-shadow:0 0 5px rgba(111,99,168,.55), inset 0 1px 0 rgba(255,255,255,.3)}
+  box-shadow:0 0 5px rgba(154,143,201,.7), inset 0 0 0 1px rgba(10,11,14,.45), inset 0 1px 0 rgba(255,255,255,.3)}
+[data-theme="light"] .book .prog{background:rgba(60,64,74,.4)}
+[data-theme="light"] .book .prog i{box-shadow:0 0 5px rgba(111,99,168,.55), inset 0 0 0 1px rgba(30,32,38,.3)}
 .book .bm-tab{position:absolute;top:-4px;right:7px;width:10px;height:17px;background:var(--lavender);
   clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%);
-  filter:drop-shadow(1px 1px 0 rgba(0,0,0,.45)) drop-shadow(0 0 4px rgba(154,143,201,.55))}
-[data-theme="light"] .book .bm-tab{filter:drop-shadow(1px 1px 0 rgba(0,0,0,.3)) drop-shadow(0 0 4px rgba(111,99,168,.5))}
+  filter:drop-shadow(1px 0 0 rgba(8,9,12,.7)) drop-shadow(-1px 0 0 rgba(8,9,12,.7))
+    drop-shadow(0 1px 0 rgba(8,9,12,.7)) drop-shadow(0 0 4px rgba(154,143,201,.6))}
+[data-theme="light"] .book .bm-tab{filter:drop-shadow(1px 0 0 rgba(30,32,38,.55)) drop-shadow(-1px 0 0 rgba(30,32,38,.55))
+    drop-shadow(0 1px 0 rgba(30,32,38,.55)) drop-shadow(0 0 4px rgba(111,99,168,.5))}
 #addbook{
   width:52px;height:120px;flex:none;display:grid;place-items:center;
   color:var(--ink-dim);font-size:22px;background:var(--panel);
@@ -200,7 +204,8 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 
 /* ============ RIBBON BOOKMARK ============ */
 #ribbon{
-  position:absolute;top:-2px;right:26px;width:26px;height:64px;z-index:8;
+  position:absolute;top:-2px;right:calc(26px * var(--zoom));
+  width:calc(26px * var(--zoom));height:calc(64px * var(--zoom));z-index:8;
   display:none;transform-origin:top center;pointer-events:none;
   filter:drop-shadow(2px 2px 0 rgba(0,0,0,.25));
 }
@@ -220,7 +225,8 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 }
 #ribbon.c-teal .cloth{background:var(--teal)} #ribbon.c-lavender .cloth{background:var(--lavender)}
 #ribbon.c-sage .cloth{background:var(--sage)} #ribbon.c-rose .cloth{background:var(--rose)}
-#ribbon .stitch{position:absolute;left:50%;top:8px;transform:translateX(-50%);width:2px;height:34px;
+#ribbon .stitch{position:absolute;left:50%;top:calc(8px * var(--zoom));transform:translateX(-50%);
+  width:2px;height:calc(34px * var(--zoom));
   background:repeating-linear-gradient(rgba(255,255,255,.35) 0 3px,transparent 3px 6px)}
 
 /* ============ FOOTER BAR ============ */
@@ -557,7 +563,12 @@ const flipMs = () => S.motion==="full" ? 700 : S.motion==="reduced" ? 200 : 1;
 
 function buildFlipbook(startIdx){
   const host = $("flipbook");
-  if(pageFlip){ try{ pageFlip.destroy(); }catch(e){} pageFlip = null; }
+  if(pageFlip){
+    try{ pageFlip.destroy(); }catch(e){}
+    pageFlip = null;
+    // StPageFlip.destroy() removes the host element itself — put it back
+    if(!document.contains(host)) $("paperwrap").insertBefore(host, $("ribbon"));
+  }
   host.innerHTML = "";
   // pin host to exactly one page width: portrait mode only engages while
   // the container is narrower than 2 page widths (checked on every resize)
@@ -570,8 +581,7 @@ function buildFlipbook(startIdx){
     host.appendChild(d); pageEls.push(d);
   }
   pageFlip = new St.PageFlip(host, {
-    width: Math.round(BASE_W*S.zoom),
-    height: Math.round(BASE_H*S.zoom),
+    width: Math.round(BASE_W*S.zoom),    height: Math.round(BASE_H*S.zoom),
     size: "fixed",
     usePortrait: true,
     showCover: false,
@@ -579,8 +589,8 @@ function buildFlipbook(startIdx){
     maxShadowOpacity: .35,
     flippingTime: flipMs(),
     swipeDistance: 20,
-    showPageCorners: true,
-    disableFlipByClick: false,
+    showPageCorners: false,
+    disableFlipByClick: true,
     clickEventForward: true,
     useMouseEvents: true,
     mobileScrollSupport: false,
