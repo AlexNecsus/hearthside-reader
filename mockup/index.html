@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<!--
+  HEARTHSIDE READER — interactive design mockup v2 (throwaway, not production code)
+  Companion to docs/research.md. Open in any browser.
+  v2 changes: softer spine text, cozier palette, lavender progress, spine title
+  overflow fix, clickable lamp, ±1/±50 paging, 3D page-flip (zoom-adaptive),
+  heart logo, ribbon unroll/fold-over animation.
+-->
+<html lang="en" data-theme="dark" data-motion="full">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hearthside Reader — Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+/* ============ TOKENS ============ */
+:root{
+  --room:#1a1d23; --panel:#22262e; --panel-2:#262b34; --panel-edge:#12141a;
+  --ink:#c9d1d9; --ink-dim:#7d8794;
+  --teal:#5aa3a3; --teal-bright:#7fc4c4;
+  --lavender:#9a8fc9; --sage:#7fa88a; --rose:#b8788f;
+  --paper:#ece9e2; --paper-ink:#26292e; --paper-edge:#c9c5ba;
+  --paper-back:#dcd8cd;
+  --spine-ink:rgba(22,25,30,.78);
+  --hl-teal:rgba(90,163,163,.45); --hl-rose:rgba(184,120,143,.45); --hl-sage:rgba(127,168,138,.5);
+  --zoom:1;
+}
+[data-theme="light"]{
+  --room:#e8eaed; --panel:#f4f5f6; --panel-2:#eceef0; --panel-edge:#c7ccd2;
+  --ink:#2b323a; --ink-dim:#6b7480;
+  --teal:#3f7d7d; --teal-bright:#2f6565;
+  --lavender:#6f63a8; --sage:#4f7d5e; --rose:#96586f;
+  --paper:#fbfaf7; --paper-ink:#26292e; --paper-edge:#dcd8cd;
+  --paper-back:#e6e3da;
+  --spine-ink:rgba(22,25,30,.72);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{
+  background:var(--room); color:var(--ink);
+  font:14px/1.5 "Segoe UI",system-ui,sans-serif;
+  overflow:hidden; user-select:none;
+  transition:background .25s;
+}
+.px{font-family:"Press Start 2P",monospace; letter-spacing:.5px}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+
+/* ============ MOTION SETTINGS ============ */
+[data-motion="reduced"] .paper{transition-duration:60ms!important}
+[data-motion="reduced"] .ribbon{animation-duration:60ms!important}
+[data-motion="reduced"] .rain span{animation-duration:900ms!important}
+[data-motion="off"] *,[data-motion="off"] *::before,[data-motion="off"] *::after{
+  animation:none!important; transition:none!important;
+}
+
+/* ============ TITLE BAR ============ */
+#titlebar{
+  height:44px; display:flex; align-items:center; gap:14px; padding:0 14px;
+  background:var(--panel); border-bottom:2px solid var(--panel-edge);
+  position:relative; z-index:30;
+}
+#logo{display:flex;align-items:center;gap:10px}
+#logo .mark{width:20px;height:20px;image-rendering:pixelated}
+#logo .px{font-size:10px;color:var(--teal-bright)}
+#booktitle{font-size:12px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#titlebar .spacer{flex:1}
+.tbtn{
+  width:32px;height:32px;display:grid;place-items:center;
+  color:var(--ink-dim);
+  clip-path:polygon(0 3px,3px 3px,3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px));
+}
+.tbtn:hover{background:var(--panel-2);color:var(--teal-bright)}
+.tbtn svg{width:16px;height:16px;shape-rendering:crispEdges}
+.tbtn.on{color:var(--lavender)}
+
+/* ============ SHELF VIEW ============ */
+#shelf-view{height:calc(100% - 44px);overflow-y:auto;display:flex;flex-direction:column}
+#scene{
+  position:relative;height:220px;flex:none;overflow:hidden;
+  background:linear-gradient(180deg,#161920 0%,#1a1d23 70%);
+  transition:filter .3s;
+}
+[data-theme="light"] #scene{background:linear-gradient(180deg,#d5dade 0%,#e8eaed 70%)}
+#scene.lampoff{filter:brightness(.78)}
+[data-theme="light"] #scene.lampoff{filter:brightness(.92)}
+/* pixel window */
+#window{
+  position:absolute;left:50%;top:26px;transform:translateX(-50%);
+  width:150px;height:120px;background:#0e1420;
+  box-shadow:0 0 0 4px var(--panel-edge),0 0 0 6px #2c3444, inset 0 0 30px rgba(90,163,163,.08);
+}
+[data-theme="light"] #window{background:#aebfca;box-shadow:0 0 0 4px var(--panel-edge),0 0 0 6px #9aa5ae}
+#window::before{
+  content:"";position:absolute;inset:0;
+  background:
+    linear-gradient(var(--panel-edge),var(--panel-edge)) center/4px 100% no-repeat,
+    linear-gradient(var(--panel-edge),var(--panel-edge)) center/100% 4px no-repeat;
+  z-index:3;
+}
+#moon{position:absolute;right:18px;top:14px;width:18px;height:18px;background:#cfd8dc;
+  clip-path:polygon(25% 0,75% 0,100% 25%,100% 75%,75% 100%,25% 100%,0 75%,0 25%);
+  opacity:.9}
+[data-theme="light"] #moon{display:none}
+.rain{position:absolute;inset:0;overflow:hidden}
+.rain span{
+  position:absolute;top:-14px;width:2px;height:12px;background:#4d7d8a;opacity:.55;
+  animation:fall steps(9) infinite;
+}
+@keyframes fall{to{transform:translateY(150px)}}
+#sill{position:absolute;left:50%;top:146px;transform:translateX(-50%);width:170px;height:8px;background:var(--panel-edge)}
+#lamp{
+  position:absolute;left:calc(50% + 150px);top:88px;width:34px;height:64px;cursor:pointer;
+}
+#lamp .shade{width:34px;height:22px;background:#3d4a5c;transition:background .2s;
+  clip-path:polygon(15% 0,85% 0,100% 100%,0 100%)}
+#lamp .stem{width:4px;height:34px;background:var(--panel-edge);margin:0 auto}
+#lamp .base{width:22px;height:6px;background:var(--panel-edge);margin:0 auto}
+#lamp .glow{position:absolute;left:50%;top:22px;transform:translateX(-50%);width:60px;height:34px;
+  background:radial-gradient(ellipse at top,rgba(127,196,196,.16),transparent 70%);
+  transition:opacity .25s}
+#lamp.lampoff .shade{background:#262d3a}
+#lamp.lampoff .glow{opacity:0}
+#scene .caption{
+  position:absolute;left:50%;bottom:12px;transform:translateX(-50%);
+  font-size:8px;color:var(--ink-dim);opacity:.8;
+}
+#desk{height:10px;flex:none;background:var(--panel-edge);box-shadow:0 2px 0 var(--panel)}
+/* bookshelf */
+#shelf{flex:1;padding:26px 34px 40px}
+#shelf h2{font-size:10px;color:var(--ink-dim);margin-bottom:18px;display:flex;align-items:center;gap:10px}
+#shelf h2::after{content:"";flex:1;height:2px;background:var(--panel-edge)}
+#books{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:0 4px 14px;border-bottom:6px solid var(--panel-edge)}
+.book{
+  position:relative;width:52px;background:var(--c,#7fa3a0);
+  clip-path:polygon(0 6px,4px 6px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 6px,100% 6px,100% 100%,0 100%);
+  cursor:pointer;transition:transform .12s steps(3);
+  box-shadow:inset -6px 0 0 rgba(0,0,0,.18), inset 2px 0 0 rgba(255,255,255,.14);
+}
+.book:hover{transform:translateY(-8px)}
+.book .spine-title{
+  position:absolute;inset:10px 0 16px;display:grid;place-items:center;
+  writing-mode:vertical-rl;font-size:7px;line-height:1.3;color:var(--spine-ink);
+  text-align:center;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
+}
+.book .spine-title.sm{font-size:6px}
+.book .prog{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(0,0,0,.34);box-shadow:0 -1px 0 rgba(0,0,0,.3)}
+.book .prog i{display:block;height:100%;background:var(--lavender);
+  box-shadow:0 0 5px rgba(154,143,201,.65), inset 0 1px 0 rgba(255,255,255,.35)}
+[data-theme="light"] .book .prog i{box-shadow:0 0 5px rgba(111,99,168,.55), inset 0 1px 0 rgba(255,255,255,.3)}
+.book .bm-tab{position:absolute;top:-4px;right:7px;width:10px;height:17px;background:var(--lavender);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%);
+  filter:drop-shadow(1px 1px 0 rgba(0,0,0,.45)) drop-shadow(0 0 4px rgba(154,143,201,.55))}
+[data-theme="light"] .book .bm-tab{filter:drop-shadow(1px 1px 0 rgba(0,0,0,.3)) drop-shadow(0 0 4px rgba(111,99,168,.5))}
+#addbook{
+  width:52px;height:120px;flex:none;display:grid;place-items:center;
+  color:var(--ink-dim);font-size:22px;background:var(--panel);
+  clip-path:polygon(0 6px,4px 6px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 6px,100% 6px,100% 100%,0 100%);
+  box-shadow:inset 0 0 0 2px var(--panel-edge);
+}
+#addbook:hover{color:var(--teal-bright)}
+#shelf .hint{margin-top:22px;font-size:11px;color:var(--ink-dim)}
+
+/* ============ READER VIEW ============ */
+#reader-view{height:calc(100% - 44px);position:relative;display:none}
+#reader-view.open{display:block}
+#stage{
+  position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;
+  display:flex;justify-content:center;padding:34px 20px 90px;
+  background:
+    radial-gradient(1200px 500px at 50% -100px, rgba(90,163,163,.05), transparent 60%),
+    var(--room);
+}
+#paperwrap{
+  position:relative;flex:none;
+  width:calc(620px * var(--zoom));
+  height:fit-content;
+  perspective:1600px;
+}
+#paper{
+  position:relative;
+  width:100%;
+  min-height:calc(820px * var(--zoom));
+  background:var(--paper);color:var(--paper-ink);
+  padding:calc(56px * var(--zoom)) calc(62px * var(--zoom));
+  box-shadow:4px 4px 0 0 var(--panel-edge);
+  user-select:text;
+  perspective:1200px;
+  transition:transform 180ms ease-out,opacity 180ms ease-out;
+}
+#paper.turn-out-l{transform:translateX(-34px);opacity:0}
+#paper.turn-out-r{transform:translateX(34px);opacity:0}
+#paper.turn-in-l{transform:translateX(-34px);opacity:0;transition:none}
+#paper.turn-in-r{transform:translateX(34px);opacity:0;transition:none}
+.ptext{font-family:Georgia,"Iowan Old Style",serif;font-size:calc(18px * var(--zoom));line-height:1.72}
+.ptext p{margin-bottom:1.1em}
+.ptext p:first-child::first-letter{
+  font-size:2.6em;line-height:1;float:left;padding-right:.08em;color:var(--teal);
+}
+.pnum{
+  position:absolute;bottom:calc(18px * var(--zoom));left:0;right:0;text-align:center;
+  font-family:"Press Start 2P",monospace;font-size:calc(8px * var(--zoom));color:#8b8578;
+}
+.hl-t{background:var(--hl-teal)} .hl-r{background:var(--hl-rose)} .hl-s{background:var(--hl-sage)}
+.hl-t,.hl-r,.hl-s{border-radius:1px;cursor:pointer}
+
+/* ---- drag page curl: thin vertical slices following a cylindrical bend ---- */
+.leaf{position:absolute;top:0;left:0;z-index:6;transform-style:preserve-3d;pointer-events:none}
+.slice{position:absolute;top:0;height:100%;overflow:hidden;backface-visibility:hidden}
+.slice.back{background:linear-gradient(90deg,var(--paper-back),var(--paper) 50%,var(--paper-back))}
+.slice-inner{
+  position:relative;height:100%;
+  background:var(--paper);color:var(--paper-ink);
+  padding:calc(56px * var(--zoom)) calc(62px * var(--zoom));
+  user-select:none;
+}
+.curlshadow{
+  position:absolute;top:0;bottom:0;width:90px;z-index:5;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(0,0,0,.16),transparent);
+}
+
+/* ============ RIBBON BOOKMARK ============ */
+#ribbon{
+  position:absolute;top:-2px;right:26px;width:26px;height:64px;z-index:5;
+  display:none;transform-origin:top center;
+  filter:drop-shadow(2px 2px 0 rgba(0,0,0,.25));
+}
+#ribbon.show{display:block;animation:ribbon-unroll 170ms steps(4) forwards}
+#ribbon.leaving{animation:ribbon-fold 210ms steps(4) forwards}
+/* unroll down from behind the page edge */
+@keyframes ribbon-unroll{0%{transform:rotateX(-88deg)}100%{transform:rotateX(0deg)}}
+/* fold over the page edge to the back side */
+@keyframes ribbon-fold{
+  0%{transform:rotateX(0deg);opacity:1}
+  75%{opacity:1}
+  100%{transform:rotateX(102deg);opacity:0}
+}
+#ribbon .cloth{
+  width:100%;height:100%;background:var(--lavender);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 12px),0 100%);
+  box-shadow:inset -5px 0 0 rgba(0,0,0,.2), inset 3px 0 0 rgba(255,255,255,.12);
+}
+#ribbon.c-teal .cloth{background:var(--teal)} #ribbon.c-lavender .cloth{background:var(--lavender)}
+#ribbon.c-sage .cloth{background:var(--sage)} #ribbon.c-rose .cloth{background:var(--rose)}
+#ribbon .stitch{position:absolute;left:50%;top:8px;transform:translateX(-50%);width:2px;height:34px;
+  background:repeating-linear-gradient(rgba(255,255,255,.35) 0 3px,transparent 3px 6px)}
+
+/* ============ FOOTER BAR ============ */
+#footer{
+  position:absolute;left:50%;bottom:18px;transform:translateX(-50%);
+  display:flex;align-items:center;gap:6px;padding:8px 12px;z-index:20;
+  background:var(--panel);
+  clip-path:polygon(0 5px,5px 5px,5px 0,calc(100% - 5px) 0,calc(100% - 5px) 5px,100% 5px,100% calc(100% - 5px),calc(100% - 5px) calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,5px calc(100% - 5px),0 calc(100% - 5px));
+  box-shadow:inset 0 0 0 2px var(--panel-edge),4px 4px 0 rgba(0,0,0,.3);
+  transition:opacity .25s,translate .25s;
+}
+#footer.hidden{opacity:0;pointer-events:none;translate:0 8px}
+.fbtn{
+  min-width:34px;height:34px;padding:0 8px;display:grid;place-items:center;
+  color:var(--ink-dim);font-size:13px;
+  clip-path:polygon(0 3px,3px 3px,3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px));
+}
+.fbtn:hover{background:var(--panel-2);color:var(--teal-bright)}
+.fbtn:active{transform:translateY(1px)}
+.fbtn svg{width:15px;height:15px;shape-rendering:crispEdges}
+.fbtn.bookmarked{color:var(--lavender)}
+.fsep{width:2px;height:22px;background:var(--panel-edge);margin:0 4px}
+#pageind{font-size:9px;color:var(--ink);min-width:96px;text-align:center}
+#zoomind{font-size:9px;color:var(--ink-dim);min-width:44px;text-align:center}
+#progress{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);
+  width:min(60%,560px);height:4px;z-index:19;display:flex;gap:2px}
+#progress i{flex:1;background:var(--panel-edge)}
+#progress i.done{background:var(--lavender);box-shadow:0 0 4px rgba(154,143,201,.6)}
+[data-theme="light"] #progress i.done{box-shadow:0 0 4px rgba(111,99,168,.5)}
+
+/* ============ BOOKMARK DRAWER ============ */
+#drawer{
+  position:absolute;top:0;right:0;bottom:0;width:288px;z-index:25;
+  background:var(--panel);border-left:2px solid var(--panel-edge);
+  transform:translateX(100%);transition:transform .22s steps(6);
+  display:flex;flex-direction:column;padding:16px 14px;
+}
+#drawer.open{transform:translateX(0)}
+#drawer h3{font-size:9px;color:var(--ink-dim);display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+#drawer h3 button{color:var(--ink-dim)} #drawer h3 button:hover{color:var(--rose)}
+#bmlist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.bmcard{
+  position:relative;background:var(--panel-2);padding:10px 12px 10px 26px;cursor:pointer;
+  clip-path:polygon(0 3px,3px 3px,3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px));
+  box-shadow:inset 0 0 0 2px var(--panel-edge);
+}
+.bmcard:hover{box-shadow:inset 0 0 0 2px var(--teal)}
+.bmcard .chip{position:absolute;left:8px;top:0;width:9px;height:20px;
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%)}
+.bmcard .pg{font-size:8px;color:var(--teal-bright);margin-bottom:5px}
+.bmcard .cap{font-size:11px;color:var(--ink-dim);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bmcard .rm{position:absolute;right:6px;top:6px;color:var(--ink-dim);font-size:11px;width:18px;height:18px}
+.bmcard .rm:hover{color:var(--rose)}
+#bmempty{color:var(--ink-dim);font-size:11px;text-align:center;margin-top:30px;line-height:1.7}
+#bmcolors{display:flex;gap:8px;margin-top:14px;padding-top:14px;border-top:2px solid var(--panel-edge);align-items:center}
+#bmcolors .px{font-size:7px;color:var(--ink-dim)}
+.bc{width:18px;height:18px;cursor:pointer;
+  clip-path:polygon(0 3px,3px 3px,3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px))}
+.bc.sel{box-shadow:0 0 0 2px var(--ink)}
+
+/* ============ HIGHLIGHT POPUP ============ */
+#hlpop{
+  position:absolute;z-index:40;display:none;gap:6px;padding:6px 8px;align-items:center;
+  background:var(--panel);
+  clip-path:polygon(0 4px,4px 4px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 4px) calc(100% - 4px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 4px),0 calc(100% - 4px));
+  box-shadow:inset 0 0 0 2px var(--panel-edge),3px 3px 0 rgba(0,0,0,.3);
+}
+#hlpop .bc{width:16px;height:16px}
+#hlpop .clear{color:var(--ink-dim);font-size:11px;padding:0 4px}
+#hlpop .clear:hover{color:var(--rose)}
+
+#reader-view::after{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:15;
+  background:radial-gradient(120% 90% at 50% 40%,transparent 60%,rgba(0,0,0,.28));
+}
+[data-theme="light"] #reader-view::after{background:radial-gradient(120% 90% at 50% 40%,transparent 70%,rgba(60,70,80,.12))}
+
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:var(--room)}
+::-webkit-scrollbar-thumb{background:var(--panel-edge);border:2px solid var(--room)}
+::-webkit-scrollbar-thumb:hover{background:var(--teal)}
+</style>
+</head>
+<body>
+
+<!-- ============ TITLE BAR ============ -->
+<header id="titlebar">
+  <div id="logo">
+    <svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+      <rect x="3" y="3" width="4" height="2" fill="#5aa3a3"/><rect x="9" y="3" width="4" height="2" fill="#5aa3a3"/>
+      <rect x="1" y="5" width="14" height="2" fill="#5aa3a3"/><rect x="1" y="7" width="14" height="2" fill="#5aa3a3"/>
+      <rect x="3" y="9" width="10" height="2" fill="#5aa3a3"/><rect x="5" y="11" width="6" height="2" fill="#5aa3a3"/>
+      <rect x="7" y="13" width="2" height="2" fill="#5aa3a3"/>
+      <rect x="5" y="5" width="2" height="2" fill="#7fc4c4"/>
+      <rect x="11" y="5" width="2" height="2" fill="#9a8fc9"/>
+    </svg>
+    <span class="px">HEARTHSIDE</span>
+  </div>
+  <span id="booktitle"></span>
+  <div class="spacer"></div>
+  <button class="tbtn" id="btn-motion" title="Motion: full → reduced → off">
+    <svg viewBox="0 0 16 16"><rect x="2" y="7" width="3" height="2" fill="currentColor"/><rect x="6" y="5" width="3" height="6" fill="currentColor"/><rect x="10" y="3" width="3" height="10" fill="currentColor"/></svg>
+  </button>
+  <button class="tbtn" id="btn-theme" title="Toggle theme">
+    <svg viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="2" fill="currentColor"/><rect x="4" y="4" width="8" height="6" fill="currentColor"/><rect x="6" y="10" width="4" height="2" fill="currentColor"/><rect x="2" y="6" width="2" height="4" fill="currentColor"/><rect x="12" y="6" width="2" height="4" fill="currentColor"/></svg>
+  </button>
+</header>
+
+<!-- ============ SHELF VIEW ============ -->
+<main id="shelf-view">
+  <div id="scene">
+    <div id="window">
+      <div class="rain" id="rain"></div>
+      <div id="moon"></div>
+    </div>
+    <div id="sill"></div>
+    <div id="lamp" title="Toggle lamp"><div class="shade"></div><div class="stem"></div><div class="base"></div><div class="glow"></div></div>
+    <div class="caption px">RAINY NIGHT · QUIET LIBRARY</div>
+  </div>
+  <div id="desk"></div>
+  <section id="shelf">
+    <h2 class="px">YOUR SHELF</h2>
+    <div id="books"></div>
+    <p class="hint">Click a book to open the reader mockup. The lamp above toggles its own light. The rain, spines and progress strips are the entire “gamification” budget of this screen.</p>
+  </section>
+</main>
+
+<!-- ============ READER VIEW ============ -->
+<main id="reader-view">
+  <div id="stage">
+    <div id="paperwrap">
+      <div id="paper">
+        <div id="ribbon"><div class="cloth"></div><div class="stitch"></div></div>
+        <div class="ptext" id="ptext"></div>
+        <div class="pnum" id="pnum"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="progress" title="Reading progress"></div>
+
+  <div id="footer">
+    <button class="fbtn" id="btn-back" title="Back to shelf">
+      <svg viewBox="0 0 16 16"><rect x="6" y="3" width="2" height="2" fill="currentColor"/><rect x="4" y="5" width="2" height="2" fill="currentColor"/><rect x="2" y="7" width="2" height="2" fill="currentColor"/><rect x="4" y="9" width="2" height="2" fill="currentColor"/><rect x="6" y="11" width="2" height="2" fill="currentColor"/><rect x="6" y="7" width="8" height="2" fill="currentColor"/></svg>
+    </button>
+    <div class="fsep"></div>
+    <button class="fbtn" id="btn-prev50" title="Back 50 pages (Shift+←)">
+      <svg viewBox="0 0 16 16"><rect x="7" y="4" width="2" height="2" fill="currentColor"/><rect x="5" y="6" width="2" height="2" fill="currentColor"/><rect x="3" y="8" width="2" height="2" fill="currentColor"/><rect x="5" y="10" width="2" height="2" fill="currentColor"/><rect x="7" y="12" width="2" height="2" fill="currentColor"/><rect x="12" y="4" width="2" height="2" fill="currentColor"/><rect x="10" y="6" width="2" height="2" fill="currentColor"/><rect x="8" y="8" width="2" height="2" fill="currentColor"/><rect x="10" y="10" width="2" height="2" fill="currentColor"/><rect x="12" y="12" width="2" height="2" fill="currentColor"/></svg>
+    </button>
+    <button class="fbtn" id="btn-prev" title="Previous page (←)">
+      <svg viewBox="0 0 16 16"><rect x="9" y="3" width="2" height="2" fill="currentColor"/><rect x="7" y="5" width="2" height="2" fill="currentColor"/><rect x="5" y="7" width="2" height="2" fill="currentColor"/><rect x="7" y="9" width="2" height="2" fill="currentColor"/><rect x="9" y="11" width="2" height="2" fill="currentColor"/></svg>
+    </button>
+    <span id="pageind" class="px">PG 1 / 300</span>
+    <button class="fbtn" id="btn-next" title="Next page (→)">
+      <svg viewBox="0 0 16 16"><rect x="5" y="3" width="2" height="2" fill="currentColor"/><rect x="7" y="5" width="2" height="2" fill="currentColor"/><rect x="9" y="7" width="2" height="2" fill="currentColor"/><rect x="7" y="9" width="2" height="2" fill="currentColor"/><rect x="5" y="11" width="2" height="2" fill="currentColor"/></svg>
+    </button>
+    <button class="fbtn" id="btn-next50" title="Forward 50 pages (Shift+→)">
+      <svg viewBox="0 0 16 16"><rect x="2" y="4" width="2" height="2" fill="currentColor"/><rect x="4" y="6" width="2" height="2" fill="currentColor"/><rect x="6" y="8" width="2" height="2" fill="currentColor"/><rect x="4" y="10" width="2" height="2" fill="currentColor"/><rect x="2" y="12" width="2" height="2" fill="currentColor"/><rect x="7" y="4" width="2" height="2" fill="currentColor"/><rect x="9" y="6" width="2" height="2" fill="currentColor"/><rect x="11" y="8" width="2" height="2" fill="currentColor"/><rect x="9" y="10" width="2" height="2" fill="currentColor"/><rect x="7" y="12" width="2" height="2" fill="currentColor"/></svg>
+    </button>
+    <div class="fsep"></div>
+    <button class="fbtn" id="btn-zout" title="Zoom out">−</button>
+    <span id="zoomind" class="px">100%</span>
+    <button class="fbtn" id="btn-zin" title="Zoom in">+</button>
+    <button class="fbtn" id="btn-fit" title="Fit width">
+      <svg viewBox="0 0 16 16"><rect x="2" y="3" width="2" height="10" fill="currentColor"/><rect x="12" y="3" width="2" height="10" fill="currentColor"/><rect x="5" y="6" width="6" height="1.6" fill="currentColor"/><rect x="5" y="9" width="6" height="1.6" fill="currentColor"/></svg>
+    </button>
+    <div class="fsep"></div>
+    <button class="fbtn" id="btn-bookmark" title="Bookmark this page">
+      <svg viewBox="0 0 16 16"><rect x="4" y="2" width="8" height="2" fill="currentColor"/><rect x="4" y="4" width="2" height="9" fill="currentColor"/><rect x="10" y="4" width="2" height="9" fill="currentColor"/><rect x="6" y="11" width="4" height="2" fill="currentColor"/><rect x="7" y="13" width="2" height="2" fill="currentColor"/></svg>
+    </button>
+    <button class="fbtn" id="btn-drawer" title="Bookmark list">
+      <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="2" fill="currentColor"/><rect x="2" y="7" width="12" height="2" fill="currentColor"/><rect x="2" y="11" width="12" height="2" fill="currentColor"/></svg>
+    </button>
+  </div>
+
+  <aside id="drawer">
+    <h3 class="px">BOOKMARKS <button id="btn-drawer-x" title="Close">✕</button></h3>
+    <div id="bmlist"></div>
+    <p id="bmempty">No ribbons yet.<br>Tap the bookmark button<br>to mark this page.</p>
+    <div id="bmcolors">
+      <span class="px">RIBBON</span>
+      <div class="bc sel" data-c="lavender" style="background:var(--lavender)" title="Lavender"></div>
+      <div class="bc" data-c="teal" style="background:var(--teal)" title="Teal"></div>
+      <div class="bc" data-c="sage" style="background:var(--sage)" title="Sage"></div>
+      <div class="bc" data-c="rose" style="background:var(--rose)" title="Rose"></div>
+    </div>
+  </aside>
+
+  <div id="hlpop">
+    <div class="bc" data-h="t" style="background:var(--teal)" title="Highlight teal"></div>
+    <div class="bc" data-h="r" style="background:var(--rose)" title="Highlight rose"></div>
+    <div class="bc" data-h="s" style="background:var(--sage)" title="Highlight sage"></div>
+    <button class="clear" title="Clear selection">✕</button>
+  </div>
+</main>
+
+<script>
+"use strict";
+/* ================= DATA ================= */
+const PAGES = [
+`It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.
+
+However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.
+
+“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”
+
+Mr. Bennet replied that he had not.
+
+“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”`,
+
+`Mr. Bennet made no answer.
+
+“Do you not want to know who has taken it?” cried his wife impatiently.
+
+“You want to tell me, and I have no objection to hearing it.”
+
+This was invitation enough.
+
+“Why, my dear, you must know, Mrs. Long says that Netherfield is taken by a young man of large fortune from the north of England; that he came down on Monday in a chaise and four to see the place, and was so much delighted with it, that he agreed with Mr. Morris immediately; that he is to take possession before Michaelmas, and some of his servants are to be in the house by the end of next week.”`,
+
+`“What is his name?”
+
+“Bingley.”
+
+“Is he married or single?”
+
+“Oh! Single, my dear, to be sure! A single man of large fortune; four or five thousand a year. What a fine thing for our girls!”
+
+“How so? How can it affect them?”
+
+“My dear Mr. Bennet,” replied his wife, “how can you be so tiresome! You must know that I am thinking of his marrying one of them.”
+
+“Is that his design in settling here?”
+
+“Design! Nonsense, how can you talk so! But it is very likely that he may fall in love with one of them, and therefore you must visit him as soon as he comes.”`,
+
+`“I see no occasion for that. You and the girls may go, or you may send them by themselves, which perhaps will be still better, for as you are as handsome as any of them, Mr. Bingley may like you the best of the party.”
+
+“My dear, you flatter me. I certainly have had my share of beauty, but I do not pretend to be anything extraordinary now. When a woman has five grown-up daughters, she ought to give over thinking of her own beauty.”
+
+“In such cases, a woman has not often much beauty to think of.”
+
+“But, my dear, you must indeed go and see Mr. Bingley when he comes into the neighbourhood.”`,
+
+`“It is more than I engage for, I assure you.”
+
+“But consider your daughters. Only think what an establishment it would be for one of them. Sir William and Lady Lucas are determined to go, merely on that account, for in general, you know, they visit no newcomers. Indeed you must go, for it will be impossible for us to visit him if you do not.”
+
+“You are over-scrupulous, surely. I dare say Mr. Bingley will be very glad to see you; and I will send a few lines by you to assure him of my hearty consent to his marrying whichever he chooses of the girls; though I must throw in a good word for my little Lizzy.”`,
+
+`“I desire you will do no such thing. Lizzy is not a bit better than the others; and I am sure she is not half so handsome as Jane, nor half so good-humoured as Lydia. But you are always giving her the preference.”
+
+“They have none of them much to recommend them,” replied he; “they are all silly and ignorant like other girls; but Lizzy has something more of quickness than her sisters.”
+
+“Mr. Bennet, how can you abuse your own children in such a way? You take delight in vexing me. You have no compassion for my poor nerves.”
+
+“You mistake me, my dear. I have a high respect for your nerves. They are my old friends. I have heard you mention them with consideration these last twenty years at least.”`
+];
+const BOOK = { title:"Pride and Prejudice", author:"Jane Austen" };
+const TOTAL = 300;
+const contentIdx = () => (S.pageNo-1) % PAGES.length;
+/* cozier dusty spine palette */
+const SHELF = [
+  {t:"PRIDE & PREJUDICE", c:"#7fa3a0", h:150, p:17, open:true},
+  {t:"MOBY DICK", c:"#9388b3", h:168, p:12},
+  {t:"THE ODYSSEY", c:"#8fae93", h:158, p:64},
+  {t:"FRANKENSTEIN", c:"#b08a9a", h:142, p:88},
+  {t:"JANE EYRE", c:"#7e93a8", h:164, p:41},
+  {t:"DRACULA", c:"#96a888", h:152, p:7},
+  {t:"WUTHERING HTS", c:"#7d8fb0", h:146, p:55},
+];
+
+/* ================= STATE ================= */
+const store = {
+  load(){ try{ return JSON.parse(localStorage.getItem("hearthside-mock-v2")||"{}"); }catch(e){ return {}; } },
+  save(s){ localStorage.setItem("hearthside-mock-v2", JSON.stringify(s)); }
+};
+let S = Object.assign({theme:"dark", motion:(matchMedia("(prefers-reduced-motion: reduce)").matches?"reduced":"full"),
+  pageNo:1, zoom:1, lamp:true, bookmarks:[], highlights:[], ribbonColor:"lavender"}, store.load());
+let lastSel = null, flipping = false;
+const persist = () => store.save(S);
+const $ = id => document.getElementById(id);
+
+/* ================= THEME, MOTION, LAMP ================= */
+function applySettings(){
+  document.documentElement.dataset.theme = S.theme;
+  document.documentElement.dataset.motion = S.motion;
+  $("btn-motion").classList.toggle("on", S.motion!=="full");
+  $("btn-motion").title = "Motion: "+S.motion+" (click to cycle)";
+  $("lamp").classList.toggle("lampoff", !S.lamp);
+  $("scene").classList.toggle("lampoff", !S.lamp);
+}
+$("btn-theme").onclick = () => { S.theme = S.theme==="dark"?"light":"dark"; applySettings(); persist(); };
+$("btn-motion").onclick = () => {
+  S.motion = {full:"reduced",reduced:"off",off:"full"}[S.motion];
+  applySettings(); persist();
+};
+$("lamp").onclick = () => { S.lamp = !S.lamp; applySettings(); persist(); };
+
+/* ================= RAIN ================= */
+(function(){
+  const r = $("rain");
+  for(let i=0;i<14;i++){
+    const d = document.createElement("span");
+    d.style.left = (Math.random()*100)+"%";
+    d.style.animationDuration = (700+Math.random()*500)+"ms";
+    d.style.animationDelay = (Math.random()*900)+"ms";
+    r.appendChild(d);
+  }
+})();
+
+/* ================= SHELF ================= */
+function renderShelf(){
+  const el = $("books"); el.innerHTML = "";
+  SHELF.forEach(b => {
+    const d = document.createElement("div");
+    d.className = "book"; d.style.setProperty("--c", b.c); d.style.height = b.h+"px";
+    d.title = b.t + (b.open?"":"  (spine only in this mockup)");
+    const sm = b.t.length > 9 ? " sm" : "";
+    d.innerHTML = `<span class="spine-title px${sm}">${b.t}</span>
+      <span class="prog"><i style="width:${b.p}%"></i></span>
+      ${b.p>0 && b.p<100 ? '<span class="bm-tab"></span>' : ''}`;
+    if(b.open) d.onclick = openReader;
+    el.appendChild(d);
+  });
+  const add = document.createElement("div"); add.id="addbook"; add.textContent="+"; add.title="Open PDF… (mockup)";
+  el.appendChild(add);
+}
+
+/* ================= READER ================= */
+function caption(i){ return PAGES[i].split("\n")[0].slice(0,72)+"…"; }
+
+function renderPage(){
+  const t = $("ptext");
+  t.innerHTML = PAGES[contentIdx()].split("\n\n").map(p=>`<p>${p.replace(/\n/g,"<br>")}</p>`).join("");
+  $("pnum").textContent = "— " + S.pageNo + " —";
+  applyHighlights();
+  updateChrome();
+}
+function updateChrome(){
+  $("pageind").textContent = "PG "+S.pageNo+" / "+TOTAL;
+  $("zoomind").textContent = Math.round(S.zoom*100)+"%";
+  document.documentElement.style.setProperty("--zoom", S.zoom);
+  $("btn-bookmark").classList.toggle("bookmarked", S.bookmarks.some(b=>b.page===S.pageNo));
+  const rb = $("ribbon"), bm = S.bookmarks.find(b=>b.page===S.pageNo);
+  if(!rb.classList.contains("leaving")) rb.className = bm ? "show c-"+bm.color : "";
+  const pr = $("progress"); pr.innerHTML = "";
+  const segs = 24;
+  const doneSegs = Math.max(1, Math.round((S.pageNo/TOTAL)*segs));
+  for(let i=0;i<segs;i++){ const s=document.createElement("i"); if(i<doneSegs) s.className="done"; pr.appendChild(s); }
+  renderDrawer();
+}
+
+/* ---- navigation: single arrow = 1 page, double arrow = 50 ---- */
+const SLICES = 28;
+const AMAX = 165*Math.PI/180, AMAX_DEG = 165;
+let curl = null;
+
+function go(dir, jump){
+  if(flipping) return;
+  const delta = (jump?50:1)*dir;
+  const next = Math.min(TOTAL, Math.max(1, S.pageNo+delta));
+  if(next === S.pageNo) return;
+  if(S.motion === "off"){ S.pageNo = next; persist(); renderPage(); return; }
+  if(S.motion === "reduced"){
+    const paper = $("paper");
+    const out = dir>0 ? "turn-out-l" : "turn-out-r";
+    const inn = dir>0 ? "turn-in-r" : "turn-in-l";
+    paper.classList.add(out);
+    setTimeout(()=>{
+      S.pageNo = next; persist(); renderPage();
+      paper.classList.remove(out); paper.classList.add(inn);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>paper.classList.remove(inn)));
+    }, 60);
+    return;
+  }
+  const W = $("paper").offsetWidth;
+  startCurl(dir, dir>0 ? W*0.98 : W*0.02, next);
+  animateCurlTo(dir>0 ? -W*0.05 : W*1.05, 320, true);
+}
+
+/* ---- curl engine: page = SLICES strips bent around a moving half-cylinder ---- */
+function startCurl(dir, fx, nextPageNo){
+  flipping = true;
+  const paper = $("paper"), wrap = $("paperwrap");
+  const W = paper.offsetWidth, H = paper.offsetHeight;
+  const oldHTML = paper.innerHTML;
+  const oldPage = S.pageNo;
+  S.pageNo = nextPageNo; persist(); renderPage();
+  const leaf = document.createElement("div");
+  leaf.className = "leaf";
+  leaf.style.width = W+"px"; leaf.style.height = H+"px";
+  const sw = W/SLICES, fronts = [], backs = [];
+  for(let i=0;i<SLICES;i++){
+    const f = document.createElement("div");
+    f.className = "slice front";
+    f.style.left = (i*sw)+"px"; f.style.width = (sw+0.7)+"px";
+    const inner = document.createElement("div");
+    inner.className = "slice-inner";
+    inner.style.width = W+"px";
+    inner.style.transform = "translateX("+(-i*sw)+"px)";
+    inner.innerHTML = oldHTML;
+    f.appendChild(inner); leaf.appendChild(f); fronts.push(f);
+    const b = document.createElement("div");
+    b.className = "slice back";
+    b.style.left = (i*sw)+"px"; b.style.width = (sw+0.7)+"px";
+    leaf.appendChild(b); backs.push(b);
+  }
+  const shadow = document.createElement("div");
+  shadow.className = "curlshadow";
+  wrap.appendChild(shadow); wrap.appendChild(leaf);
+  curl = {dir, fx, W, H, sw, leaf, fronts, backs, shadow, oldPage, tilt:0};
+  updateCurl();
+}
+
+function updateCurl(){
+  const c = curl; if(!c) return;
+  const {dir, fx, W, sw} = c;
+  const R = W*0.22;
+  for(let i=0;i<SLICES;i++){
+    const cx = (i+0.5)*sw;
+    const cxm = dir>0 ? cx : W-cx;
+    const fxm = dir>0 ? fx : W-fx;
+    let sxm, sz=0, rot=0;
+    if(cxm <= fxm){ sxm = cxm; }
+    else{
+      const d = cxm - fxm, a = d/R;
+      if(a <= AMAX){
+        sxm = fxm + R*Math.sin(a);
+        sz = R*(1-Math.cos(a));
+        rot = a*180/Math.PI;
+      }else{
+        const L = d - R*AMAX;
+        sxm = fxm + R*Math.sin(AMAX) + L*Math.cos(AMAX);
+        sz = R*(1-Math.cos(AMAX)) + L*Math.sin(AMAX);
+        rot = AMAX_DEG;
+      }
+    }
+    const sx = dir>0 ? sxm : W-sxm;
+    const dx = sx-cx;
+    const rotD = dir>0 ? rot : -rot;
+    c.fronts[i].style.transform = "translate3d("+dx+"px,0,"+sz+"px) rotateY("+rotD+"deg)";
+    c.fronts[i].style.filter = rot>1 ? "brightness("+(1-0.18*Math.min(rot,120)/120)+")" : "";
+    c.backs[i].style.transform = "translate3d("+dx+"px,0,"+sz+"px) rotateY("+(rotD+180)+"deg)";
+  }
+  c.shadow.style.left = (fx-45)+"px";
+  c.shadow.style.opacity = Math.min(1, Math.abs((dir>0 ? W-fx : fx)/W)*2);
+  if(c.tilt) c.leaf.style.transform = "rotateZ("+c.tilt+"deg)";
+}
+
+function animateCurlTo(targetFx, dur, commit){
+  if(!curl){ flipping=false; return; }
+  const from = curl.fx, t0 = performance.now();
+  (function frame(t){
+    if(!curl) return;
+    const k = Math.min(1, (t-t0)/dur);
+    const e = k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;
+    curl.fx = from + (targetFx-from)*e;
+    updateCurl();
+    if(k<1) requestAnimationFrame(frame); else endCurl(commit);
+  })(t0);
+}
+
+function endCurl(commit){
+  const c = curl; if(!c) return;
+  curl = null;
+  c.leaf.remove(); c.shadow.remove();
+  if(!commit){ S.pageNo = c.oldPage; persist(); renderPage(); }
+  flipping = false;
+}
+
+/* ---- corner/edge grab gesture ---- */
+let grab = null;
+$("paper").addEventListener("pointerdown", e=>{
+  if(flipping || S.motion!=="full") return;
+  if(e.target.closest("#ribbon")) return;
+  const rect = $("paper").getBoundingClientRect();
+  const x = e.clientX-rect.left, zone = rect.width*0.18;
+  let dir = 0;
+  if(x >= rect.width-zone) dir = 1; else if(x <= zone) dir = -1; else return;
+  if(dir>0 && S.pageNo>=TOTAL) return;
+  if(dir<0 && S.pageNo<=1) return;
+  grab = {dir, x0:e.clientX, y0:e.clientY, rect, active:false};
+});
+document.addEventListener("pointermove", e=>{
+  if(!grab) return;
+  if(!grab.active){
+    if(Math.abs(e.clientX-grab.x0) <= 8) return;
+    grab.active = true;
+    startCurl(grab.dir, grab.dir>0 ? grab.rect.width*0.98 : grab.rect.width*0.02, S.pageNo+grab.dir);
+  }
+  const rect = grab.rect;
+  curl.fx = Math.min(rect.width*1.02, Math.max(-rect.width*0.02, e.clientX-rect.left));
+  curl.tilt = Math.max(-6, Math.min(6, ((grab.y0-rect.top)/rect.height - .5) * -8));
+  updateCurl();
+  e.preventDefault();
+});
+function releaseGrab(cancelled){
+  if(!grab) return;
+  const g = grab; grab = null;
+  if(!g.active) return;
+  const W = g.rect.width;
+  const p = g.dir>0 ? 1-(curl.fx/W) : curl.fx/W;
+  const commit = !cancelled && p > 0.4;
+  const target = commit ? (g.dir>0 ? -W*0.05 : W*1.05) : (g.dir>0 ? W : 0);
+  animateCurlTo(target, 180+260*Math.abs(target-curl.fx)/W, commit);
+}
+document.addEventListener("pointerup", ()=>releaseGrab(false));
+document.addEventListener("pointercancel", ()=>releaseGrab(true));
+
+/* zoom */
+function setZoom(z){ if(flipping) return; S.zoom = Math.min(2, Math.max(.4, Math.round(z*20)/20)); persist(); updateChrome(); }
+$("btn-zin").onclick = ()=>setZoom(S.zoom+.1);
+$("btn-zout").onclick = ()=>setZoom(S.zoom-.1);
+$("btn-fit").onclick = ()=>setZoom(($("stage").clientWidth-60)/620);
+addEventListener("wheel", e=>{
+  if(!$("reader-view").classList.contains("open")) return;
+  if(e.ctrlKey){ e.preventDefault(); setZoom(S.zoom + (e.deltaY<0?.1:-.1)); }
+}, {passive:false});
+
+/* ================= BOOKMARKS ================= */
+function toggleBookmark(){
+  const i = S.bookmarks.findIndex(b=>b.page===S.pageNo);
+  const rb = $("ribbon");
+  if(i>=0){
+    rb.className = "show c-"+S.bookmarks[i].color+" leaving";
+    setTimeout(()=>{ rb.classList.remove("leaving"); updateChrome(); }, S.motion==="off"?0:210);
+    S.bookmarks.splice(i,1);
+  }else{
+    S.bookmarks.push({page:S.pageNo, color:S.ribbonColor});
+    S.bookmarks.sort((a,b)=>a.page-b.page);
+  }
+  persist(); updateChrome();
+}
+$("btn-bookmark").onclick = toggleBookmark;
+
+function renderDrawer(){
+  const list = $("bmlist"); list.innerHTML = "";
+  $("bmempty").style.display = S.bookmarks.length ? "none" : "block";
+  const colors = {lavender:"var(--lavender)",teal:"var(--teal)",sage:"var(--sage)",rose:"var(--rose)"};
+  S.bookmarks.forEach(b=>{
+    const c = document.createElement("div"); c.className="bmcard";
+    c.innerHTML = `<span class="chip" style="background:${colors[b.color]}"></span>
+      <div class="pg px">PG ${b.page}</div>
+      <div class="cap">${caption((b.page-1)%PAGES.length)}</div>
+      <button class="rm" title="Remove">✕</button>`;
+    c.onclick = e=>{
+      if(e.target.classList.contains("rm")){
+        S.bookmarks = S.bookmarks.filter(x=>x!==b); persist(); updateChrome(); return;
+      }
+      S.pageNo = b.page; persist(); renderPage();
+    };
+    list.appendChild(c);
+  });
+  document.querySelectorAll("#bmcolors .bc").forEach(el=>{
+    el.classList.toggle("sel", el.dataset.c===S.ribbonColor);
+    el.onclick = ()=>{ S.ribbonColor = el.dataset.c; persist();
+      const bm = S.bookmarks.find(x=>x.page===S.pageNo); if(bm) bm.color = S.ribbonColor;
+      updateChrome(); };
+  });
+}
+$("btn-drawer").onclick = ()=>$("drawer").classList.toggle("open");
+$("btn-drawer-x").onclick = ()=>$("drawer").classList.remove("open");
+
+/* ================= HIGHLIGHTS ================= */
+function applyHighlights(){
+  const t = $("ptext");
+  S.highlights.filter(h=>h.page===S.pageNo).forEach(h=>{
+    const walker = document.createTreeWalker(t, NodeFilter.SHOW_TEXT);
+    let node; const full = t.textContent;
+    const at = full.indexOf(h.quote); if(at<0) return;
+    let pos=0;
+    while(node = walker.nextNode()){
+      const end = pos + node.length;
+      if(pos<=at && at<end){
+        try{
+          const range = document.createRange();
+          range.setStart(node, at-pos);
+          range.setEnd(node, Math.min(node.length, at-pos+h.quote.length));
+          const span = document.createElement("span");
+          span.className = "hl-"+h.color; span.title="Click to remove highlight";
+          range.surroundContents(span);
+          span.onclick = ()=>{ S.highlights = S.highlights.filter(x=>x!==h); persist(); renderPage(); };
+        }catch(e){}
+        break;
+      }
+      pos = end;
+    }
+  });
+}
+document.addEventListener("mouseup", e=>{
+  const pop = $("hlpop");
+  if(!$("reader-view").classList.contains("open")) return;
+  const sel = getSelection();
+  if(sel && !sel.isCollapsed && $("ptext").contains(sel.anchorNode)){
+    lastSel = sel.toString();
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    const rv = $("reader-view").getBoundingClientRect();
+    pop.style.display = "flex";
+    pop.style.left = Math.max(8, r.left - rv.left + r.width/2 - 60)+"px";
+    pop.style.top = Math.max(8, r.top - rv.top - 44)+"px";
+  }else if(!pop.contains(e.target)){
+    pop.style.display = "none";
+  }
+});
+document.querySelectorAll("#hlpop .bc").forEach(el=>{
+  el.onclick = ()=>{
+    if(!lastSel) return;
+    S.highlights.push({page:S.pageNo, quote:lastSel, color:el.dataset.h});
+    persist(); getSelection().removeAllRanges();
+    $("hlpop").style.display="none"; renderPage();
+  };
+});
+$("hlpop").querySelector(".clear").onclick = ()=>{ getSelection().removeAllRanges(); $("hlpop").style.display="none"; };
+
+/* ================= VIEW SWITCHING / CHROME ================= */
+function openReader(){
+  $("shelf-view").style.display="none";
+  $("reader-view").classList.add("open");
+  $("booktitle").textContent = BOOK.title+" — "+BOOK.author;
+  renderPage();
+}
+$("btn-back").onclick = ()=>{
+  $("reader-view").classList.remove("open");
+  $("shelf-view").style.display="flex";
+  $("booktitle").textContent = "";
+  $("drawer").classList.remove("open");
+};
+$("btn-prev").onclick = ()=>go(-1,false);
+$("btn-next").onclick = ()=>go(1,false);
+$("btn-prev50").onclick = ()=>go(-1,true);
+$("btn-next50").onclick = ()=>go(1,true);
+document.addEventListener("keydown", e=>{
+  if(!$("reader-view").classList.contains("open")) return;
+  if(e.key==="ArrowLeft"||e.key==="PageUp") go(-1, e.shiftKey);
+  if(e.key==="ArrowRight"||e.key==="PageDown") go(1, e.shiftKey);
+});
+
+/* footer auto-hide */
+let hideTimer;
+function pokeFooter(){
+  $("footer").classList.remove("hidden");
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(()=>$("footer").classList.add("hidden"), 2500);
+}
+document.addEventListener("mousemove", e=>{
+  if(!$("reader-view").classList.contains("open")) return;
+  if(e.clientY > innerHeight-140 || e.target.closest("#footer") || e.target.closest("#drawer")) pokeFooter();
+});
+document.addEventListener("keydown", pokeFooter);
+
+/* ================= BOOT ================= */
+applySettings(); renderShelf(); pokeFooter();
+</script>
+</body>
+</html>
