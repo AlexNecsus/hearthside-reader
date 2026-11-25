@@ -1,10 +1,8 @@
 <!DOCTYPE html>
 <!--
-  HEARTHSIDE READER — interactive design mockup v2 (throwaway, not production code)
-  Companion to docs/research.md. Open in any browser.
-  v2 changes: softer spine text, cozier palette, lavender progress, spine title
-  overflow fix, clickable lamp, ±1/±50 paging, 3D page-flip (zoom-adaptive),
-  heart logo, ribbon unroll/fold-over animation.
+  HEARTHSIDE READER — interactive design mockup v4 (throwaway, not production code)
+  Companion to docs/research.md. Open in any browser (needs internet: fonts + StPageFlip CDN).
+  v4: page turning powered by StPageFlip (MIT) — realistic corner-drag physics.
 -->
 <html lang="en" data-theme="dark" data-motion="full">
 <head>
@@ -14,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
 <style>
 /* ============ TOKENS ============ */
 :root{
@@ -48,7 +47,6 @@ body{
 button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 
 /* ============ MOTION SETTINGS ============ */
-[data-motion="reduced"] .paper{transition-duration:60ms!important}
 [data-motion="reduced"] .ribbon{animation-duration:60ms!important}
 [data-motion="reduced"] .rain span{animation-duration:900ms!important}
 [data-motion="off"] *,[data-motion="off"] *::before,[data-motion="off"] *::after{
@@ -85,7 +83,6 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 [data-theme="light"] #scene{background:linear-gradient(180deg,#d5dade 0%,#e8eaed 70%)}
 #scene.lampoff{filter:brightness(.78)}
 [data-theme="light"] #scene.lampoff{filter:brightness(.92)}
-/* pixel window */
 #window{
   position:absolute;left:50%;top:26px;transform:translateX(-50%);
   width:150px;height:120px;background:#0e1420;
@@ -110,9 +107,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 }
 @keyframes fall{to{transform:translateY(150px)}}
 #sill{position:absolute;left:50%;top:146px;transform:translateX(-50%);width:170px;height:8px;background:var(--panel-edge)}
-#lamp{
-  position:absolute;left:calc(50% + 150px);top:88px;width:34px;height:64px;cursor:pointer;
-}
+#lamp{position:absolute;left:calc(50% + 150px);top:88px;width:34px;height:64px;cursor:pointer}
 #lamp .shade{width:34px;height:22px;background:#3d4a5c;transition:background .2s;
   clip-path:polygon(15% 0,85% 0,100% 100%,0 100%)}
 #lamp .stem{width:4px;height:34px;background:var(--panel-edge);margin:0 auto}
@@ -127,7 +122,6 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
   font-size:8px;color:var(--ink-dim);opacity:.8;
 }
 #desk{height:10px;flex:none;background:var(--panel-edge);box-shadow:0 2px 0 var(--panel)}
-/* bookshelf */
 #shelf{flex:1;padding:26px 34px 40px}
 #shelf h2{font-size:10px;color:var(--ink-dim);margin-bottom:18px;display:flex;align-items:center;gap:10px}
 #shelf h2::after{content:"";flex:1;height:2px;background:var(--panel-edge)}
@@ -166,33 +160,24 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 #reader-view{height:calc(100% - 44px);position:relative;display:none}
 #reader-view.open{display:block}
 #stage{
-  position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;
-  display:flex;justify-content:center;padding:34px 20px 90px;
+  position:absolute;inset:0;overflow:auto;
+  display:flex;justify-content:center;align-items:flex-start;
+  padding:34px 20px 90px;
   background:
     radial-gradient(1200px 500px at 50% -100px, rgba(90,163,163,.05), transparent 60%),
     var(--room);
 }
-#paperwrap{
-  position:relative;flex:none;
-  width:calc(620px * var(--zoom));
-  height:fit-content;
-  perspective:1600px;
-}
-#paper{
-  position:relative;
-  width:100%;
-  min-height:calc(820px * var(--zoom));
+#paperwrap{position:relative;flex:none;margin:auto 0}
+/* StPageFlip page surface */
+.fpage{
   background:var(--paper);color:var(--paper-ink);
-  padding:calc(56px * var(--zoom)) calc(62px * var(--zoom));
   box-shadow:4px 4px 0 0 var(--panel-edge);
-  user-select:text;
-  perspective:1200px;
-  transition:transform 180ms ease-out,opacity 180ms ease-out;
 }
-#paper.turn-out-l{transform:translateX(-34px);opacity:0}
-#paper.turn-out-r{transform:translateX(34px);opacity:0}
-#paper.turn-in-l{transform:translateX(-34px);opacity:0;transition:none}
-#paper.turn-in-r{transform:translateX(34px);opacity:0;transition:none}
+.pagepad{
+  position:relative;height:100%;overflow:hidden;
+  padding:calc(56px * var(--zoom)) calc(62px * var(--zoom));
+  user-select:text;
+}
 .ptext{font-family:Georgia,"Iowan Old Style",serif;font-size:calc(18px * var(--zoom));line-height:1.72}
 .ptext p{margin-bottom:1.1em}
 .ptext p:first-child::first-letter{
@@ -204,40 +189,27 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 }
 .hl-t{background:var(--hl-teal)} .hl-r{background:var(--hl-rose)} .hl-s{background:var(--hl-sage)}
 .hl-t,.hl-r,.hl-s{border-radius:1px;cursor:pointer}
-
-/* ---- drag page curl: thin vertical slices following a cylindrical bend ---- */
-.leaf{position:absolute;top:0;left:0;z-index:6;transform-style:preserve-3d;pointer-events:none}
-.seg{position:absolute;top:0;height:100%;transform-style:preserve-3d}
-.slice{position:absolute;inset:0;overflow:hidden;backface-visibility:hidden}
-.slice.back{transform:rotateY(180deg);
-  background:linear-gradient(90deg,var(--paper-back),var(--paper) 50%,var(--paper-back))}
-.slice-inner{
-  position:relative;height:100%;
-  background:var(--paper);color:var(--paper-ink);
-  padding:calc(56px * var(--zoom)) calc(62px * var(--zoom));
-  user-select:none;
-}
-.curlshadow{
-  position:absolute;top:0;bottom:0;width:90px;z-index:5;pointer-events:none;
-  background:linear-gradient(90deg,transparent,rgba(0,0,0,.16),transparent);
+#cdn-error{
+  position:relative;display:none;place-items:center;text-align:center;
+  width:620px;min-height:820px;
+  background:var(--paper);color:var(--paper-ink);padding:40px;font-size:14px;line-height:1.8;
 }
 
 /* ============ RIBBON BOOKMARK ============ */
 #ribbon{
-  position:absolute;top:-2px;right:26px;width:26px;height:64px;z-index:5;
-  display:none;transform-origin:top center;
+  position:absolute;top:-2px;right:26px;width:26px;height:64px;z-index:8;
+  display:none;transform-origin:top center;pointer-events:none;
   filter:drop-shadow(2px 2px 0 rgba(0,0,0,.25));
 }
 #ribbon.show{display:block;animation:ribbon-unroll 170ms steps(4) forwards}
 #ribbon.leaving{animation:ribbon-fold 210ms steps(4) forwards}
-/* unroll down from behind the page edge */
 @keyframes ribbon-unroll{0%{transform:rotateX(-88deg)}100%{transform:rotateX(0deg)}}
-/* fold over the page edge to the back side */
 @keyframes ribbon-fold{
   0%{transform:rotateX(0deg);opacity:1}
   75%{opacity:1}
   100%{transform:rotateX(102deg);opacity:0}
 }
+#paperwrap{perspective:1200px}
 #ribbon .cloth{
   width:100%;height:100%;background:var(--lavender);
   clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 12px),0 100%);
@@ -377,11 +349,13 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 <main id="reader-view">
   <div id="stage">
     <div id="paperwrap">
-      <div id="paper">
-        <div id="ribbon"><div class="cloth"></div><div class="stitch"></div></div>
-        <div class="ptext" id="ptext"></div>
-        <div class="pnum" id="pnum"></div>
-      </div>
+      <div id="flipbook"></div>
+      <div id="ribbon"><div class="cloth"></div><div class="stitch"></div></div>
+      <div id="cdn-error"><div>
+        <p class="px" style="margin-bottom:14px">FLIP ENGINE FAILED TO LOAD</p>
+        StPageFlip loads from a CDN in this mockup — check your internet<br>
+        connection and reload. (The production app bundles everything locally.)
+      </div></div>
     </div>
   </div>
 
@@ -506,8 +480,6 @@ This was invitation enough.
 ];
 const BOOK = { title:"Pride and Prejudice", author:"Jane Austen" };
 const TOTAL = 300;
-const contentIdx = () => (S.pageNo-1) % PAGES.length;
-/* cozier dusty spine palette */
 const SHELF = [
   {t:"PRIDE & PREJUDICE", c:"#7fa3a0", h:150, p:17, open:true},
   {t:"MOBY DICK", c:"#9388b3", h:168, p:12},
@@ -525,7 +497,7 @@ const store = {
 };
 let S = Object.assign({theme:"dark", motion:(matchMedia("(prefers-reduced-motion: reduce)").matches?"reduced":"full"),
   pageNo:1, zoom:1, lamp:true, bookmarks:[], highlights:[], ribbonColor:"lavender"}, store.load());
-let lastSel = null, flipping = false;
+let lastSel = null, pageFlip = null, pageEls = [];
 const persist = () => store.save(S);
 const $ = id => document.getElementById(id);
 
@@ -542,6 +514,7 @@ $("btn-theme").onclick = () => { S.theme = S.theme==="dark"?"light":"dark"; appl
 $("btn-motion").onclick = () => {
   S.motion = {full:"reduced",reduced:"off",off:"full"}[S.motion];
   applySettings(); persist();
+  if($("reader-view").classList.contains("open")) rebuildFlipbook();
 };
 $("lamp").onclick = () => { S.lamp = !S.lamp; applySettings(); persist(); };
 
@@ -575,16 +548,74 @@ function renderShelf(){
   el.appendChild(add);
 }
 
-/* ================= READER ================= */
-function caption(i){ return PAGES[i].split("\n")[0].slice(0,72)+"…"; }
+/* ================= FLIP ENGINE (StPageFlip) ================= */
+const BASE_W = 620, BASE_H = 820;
+const flipMs = () => S.motion==="full" ? 550 : S.motion==="reduced" ? 200 : 1;
 
-function renderPage(){
-  const t = $("ptext");
-  t.innerHTML = PAGES[contentIdx()].split("\n\n").map(p=>`<p>${p.replace(/\n/g,"<br>")}</p>`).join("");
-  $("pnum").textContent = "— " + S.pageNo + " —";
-  applyHighlights();
+function buildFlipbook(startIdx){
+  const host = $("flipbook");
+  if(pageFlip){ try{ pageFlip.destroy(); }catch(e){} pageFlip = null; }
+  host.innerHTML = "";
+  pageEls = [];
+  for(let i=0;i<TOTAL;i++){
+    const d = document.createElement("div");
+    d.className = "fpage";
+    host.appendChild(d); pageEls.push(d);
+  }
+  pageFlip = new St.PageFlip(host, {
+    width: Math.round(BASE_W*S.zoom),
+    height: Math.round(BASE_H*S.zoom),
+    size: "fixed",
+    usePortrait: true,
+    showCover: false,
+    drawShadow: true,
+    maxShadowOpacity: .35,
+    flippingTime: flipMs(),
+    swipeDistance: 20,
+    showPageCorners: true,
+    disableFlipByClick: false,
+    clickEventForward: true,
+    useMouseEvents: true,
+    mobileScrollSupport: false,
+    autoSize: false,
+    startPage: startIdx
+  });
+  pageFlip.loadFromHTML(host.querySelectorAll(".fpage"));
+  pageFlip.on("flip", syncFromEngine);
+  fillAround(startIdx);
+}
+function rebuildFlipbook(){
+  if(!pageFlip) return;
+  buildFlipbook(S.pageNo-1);
   updateChrome();
 }
+function syncFromEngine(){
+  if(!pageFlip) return;
+  S.pageNo = pageFlip.getCurrentPageIndex()+1;
+  persist();
+  fillAround(S.pageNo-1);
+  updateChrome();
+}
+
+/* lazy page content: 300 skeleton pages, text filled only around the current one */
+function fillPage(i, force){
+  if(i<0 || i>=TOTAL) return;
+  const el = pageEls[i];
+  if(el.dataset.filled && !force) return;
+  el.dataset.filled = "1";
+  el.innerHTML = `<div class="pagepad">
+      <div class="ptext">${PAGES[i%PAGES.length].split("\n\n").map(p=>`<p>${p.replace(/\n/g,"<br>")}</p>`).join("")}</div>
+      <div class="pnum">— ${i+1} —</div>
+    </div>`;
+  applyHighlightsTo(el, i+1);
+}
+function fillAround(center){
+  for(let i=center-2;i<=center+2;i++) fillPage(i);
+}
+
+/* ================= READER CHROME ================= */
+function caption(pageNo){ return PAGES[(pageNo-1)%PAGES.length].split("\n")[0].slice(0,72)+"…"; }
+
 function updateChrome(){
   $("pageind").textContent = "PG "+S.pageNo+" / "+TOTAL;
   $("zoomind").textContent = Math.round(S.zoom*100)+"%";
@@ -599,172 +630,35 @@ function updateChrome(){
   renderDrawer();
 }
 
-/* ---- navigation: single arrow = 1 page, double arrow = 50 ---- */
-const SLICES = 40;
-const AMAX = 165*Math.PI/180, AMAX_DEG = 165;
-let curl = null;
-
-function go(dir, jump){
-  if(flipping) return;
-  const delta = (jump?50:1)*dir;
-  const next = Math.min(TOTAL, Math.max(1, S.pageNo+delta));
-  if(next === S.pageNo) return;
-  if(S.motion === "off"){ S.pageNo = next; persist(); renderPage(); return; }
-  if(S.motion === "reduced"){
-    const paper = $("paper");
-    const out = dir>0 ? "turn-out-l" : "turn-out-r";
-    const inn = dir>0 ? "turn-in-r" : "turn-in-l";
-    paper.classList.add(out);
-    setTimeout(()=>{
-      S.pageNo = next; persist(); renderPage();
-      paper.classList.remove(out); paper.classList.add(inn);
-      requestAnimationFrame(()=>requestAnimationFrame(()=>paper.classList.remove(inn)));
-    }, 60);
-    return;
-  }
-  const W = $("paper").offsetWidth;
-  startCurl(dir, dir>0 ? W*0.98 : W*0.02, next);
-  animateCurlTo(dir>0 ? -W*0.05 : W*1.05, 320, true);
+/* navigation helpers */
+function navStep(dir){ if(!pageFlip) return; dir>0 ? pageFlip.flipNext() : pageFlip.flipPrev(); }
+function navJump(dir){
+  if(!pageFlip) return;
+  const cur = pageFlip.getCurrentPageIndex();
+  pageFlip.turnToPage(Math.min(TOTAL-1, Math.max(0, cur + dir*50)));
+  syncFromEngine();
 }
-
-/* ---- curl engine: page = SLICES strips bent around a moving half-cylinder ---- */
-function startCurl(dir, fx, nextPageNo){
-  flipping = true;
-  const paper = $("paper"), wrap = $("paperwrap");
-  const W = paper.offsetWidth, H = paper.offsetHeight;
-  const oldHTML = paper.innerHTML;
-  const oldPage = S.pageNo;
-  S.pageNo = nextPageNo; persist(); renderPage();
-  const leaf = document.createElement("div");
-  leaf.className = "leaf";
-  leaf.style.width = W+"px"; leaf.style.height = H+"px";
-  const sw = W/SLICES, segs = [];
-  for(let i=0;i<SLICES;i++){
-    const seg = document.createElement("div");
-    seg.className = "seg";
-    seg.style.left = (i*sw)+"px"; seg.style.width = (sw+1)+"px";
-    seg.style.transformOrigin = dir>0 ? "left center" : "right center";
-    const f = document.createElement("div");
-    f.className = "slice front";
-    const inner = document.createElement("div");
-    inner.className = "slice-inner";
-    inner.style.width = W+"px";
-    inner.style.transform = "translateX("+(-i*sw)+"px)";
-    inner.innerHTML = oldHTML;
-    f.appendChild(inner);
-    const b = document.createElement("div");
-    b.className = "slice back";
-    seg.appendChild(f); seg.appendChild(b);
-    leaf.appendChild(seg); segs.push({seg, f});
-  }
-  const shadow = document.createElement("div");
-  shadow.className = "curlshadow";
-  wrap.appendChild(shadow); wrap.appendChild(leaf);
-  curl = {dir, fx, W, H, sw, leaf, segs, shadow, oldPage, tilt:0};
-  updateCurl();
-}
-
-/* position of a page x-coordinate on the curl curve (flat part → half-cylinder → tail) */
-function curvePoint(u, fxm, R){
-  if(u <= fxm) return [u, 0, 0];
-  const d = u-fxm, a = d/R;
-  if(a <= AMAX) return [fxm + R*Math.sin(a), R*(1-Math.cos(a)), a*180/Math.PI];
-  const L = d - R*AMAX;
-  return [fxm + R*Math.sin(AMAX) + L*Math.cos(AMAX),
-          R*(1-Math.cos(AMAX)) + L*Math.sin(AMAX), AMAX_DEG];
-}
-
-/* each segment anchors its flat-side edge exactly on the curve → no gaps */
-function updateCurl(){
-  const c = curl; if(!c) return;
-  const {dir, fx, W} = c;
-  const R = W*0.22, fxm = dir>0 ? fx : W-fx;
-  for(let i=0;i<SLICES;i++){
-    const x0 = i*c.sw;
-    const u0 = dir>0 ? x0 : W-(x0+c.sw);
-    const p = curvePoint(u0, fxm, R);
-    const Ax = dir>0 ? p[0] : W-p[0];
-    const anchorX = dir>0 ? x0 : x0+c.sw;
-    const rot = dir>0 ? p[2] : -p[2];
-    c.segs[i].seg.style.transform =
-      "translate3d("+(Ax-anchorX)+"px,0,"+p[1]+"px) rotateY("+rot+"deg)";
-    c.segs[i].f.style.filter = p[2]>1 ? "brightness("+(1-0.18*Math.min(p[2],120)/120)+")" : "";
-  }
-  c.shadow.style.left = (fx-45)+"px";
-  c.shadow.style.opacity = Math.min(1, Math.abs((dir>0 ? W-fx : fx)/W)*2);
-  if(c.tilt) c.leaf.style.transform = "rotateZ("+c.tilt+"deg)";
-}
-
-function animateCurlTo(targetFx, dur, commit){
-  if(!curl){ flipping=false; return; }
-  const from = curl.fx, t0 = performance.now();
-  (function frame(t){
-    if(!curl) return;
-    const k = Math.min(1, (t-t0)/dur);
-    const e = k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;
-    curl.fx = from + (targetFx-from)*e;
-    updateCurl();
-    if(k<1) requestAnimationFrame(frame); else endCurl(commit);
-  })(t0);
-}
-
-function endCurl(commit){
-  const c = curl; if(!c) return;
-  curl = null;
-  c.leaf.remove(); c.shadow.remove();
-  $("paper").style.userSelect = "";
-  if(!commit){ S.pageNo = c.oldPage; persist(); renderPage(); }
-  flipping = false;
-}
-
-/* ---- corner/edge grab gesture ---- */
-let grab = null;
-$("paper").addEventListener("pointerdown", e=>{
-  if(flipping || S.motion!=="full") return;
-  if(e.target.closest("#ribbon")) return;
-  const rect = $("paper").getBoundingClientRect();
-  const x = e.clientX-rect.left, zone = rect.width*0.18;
-  let dir = 0;
-  if(x >= rect.width-zone) dir = 1; else if(x <= zone) dir = -1; else return;
-  if(dir>0 && S.pageNo>=TOTAL) return;
-  if(dir<0 && S.pageNo<=1) return;
-  grab = {dir, x0:e.clientX, y0:e.clientY, rect, active:false};
-  e.preventDefault();
+$("btn-prev").onclick = ()=>navStep(-1);
+$("btn-next").onclick = ()=>navStep(1);
+$("btn-prev50").onclick = ()=>navJump(-1);
+$("btn-next50").onclick = ()=>navJump(1);
+document.addEventListener("keydown", e=>{
+  if(!$("reader-view").classList.contains("open")) return;
+  if(e.key==="ArrowLeft"||e.key==="PageUp") e.shiftKey ? navJump(-1) : navStep(-1);
+  if(e.key==="ArrowRight"||e.key==="PageDown") e.shiftKey ? navJump(1) : navStep(1);
 });
-document.addEventListener("pointermove", e=>{
-  if(!grab) return;
-  if(!grab.active){
-    if(Math.abs(e.clientX-grab.x0) <= 8) return;
-    grab.active = true;
-    getSelection().removeAllRanges();
-    $("hlpop").style.display = "none";
-    $("paper").style.userSelect = "none";
-    startCurl(grab.dir, grab.dir>0 ? grab.rect.width*0.98 : grab.rect.width*0.02, S.pageNo+grab.dir);
-  }
-  const rect = grab.rect;
-  curl.fx = Math.min(rect.width*1.02, Math.max(-rect.width*0.02, e.clientX-rect.left));
-  curl.tilt = Math.max(-6, Math.min(6, ((grab.y0-rect.top)/rect.height - .5) * -8));
-  updateCurl();
-  e.preventDefault();
-});
-function releaseGrab(cancelled){
-  if(!grab) return;
-  const g = grab; grab = null;
-  if(!g.active) return;
-  const W = g.rect.width;
-  const p = g.dir>0 ? 1-(curl.fx/W) : curl.fx/W;
-  const commit = !cancelled && p > 0.4;
-  const target = commit ? (g.dir>0 ? -W*0.05 : W*1.05) : (g.dir>0 ? W : 0);
-  animateCurlTo(target, 180+260*Math.abs(target-curl.fx)/W, commit);
-}
-document.addEventListener("pointerup", ()=>releaseGrab(false));
-document.addEventListener("pointercancel", ()=>releaseGrab(true));
 
-/* zoom */
-function setZoom(z){ if(flipping) return; S.zoom = Math.min(2, Math.max(.4, Math.round(z*20)/20)); persist(); updateChrome(); }
+/* zoom: the engine needs a fixed-size host, so zoom = rebuild at new size */
+function setZoom(z){
+  S.zoom = Math.min(2, Math.max(.4, Math.round(z*20)/20));
+  persist();
+  if($("reader-view").classList.contains("open")) rebuildFlipbook();
+  else document.documentElement.style.setProperty("--zoom", S.zoom);
+  updateChrome();
+}
 $("btn-zin").onclick = ()=>setZoom(S.zoom+.1);
 $("btn-zout").onclick = ()=>setZoom(S.zoom-.1);
-$("btn-fit").onclick = ()=>setZoom(($("stage").clientWidth-60)/620);
+$("btn-fit").onclick = ()=>setZoom(($("stage").clientWidth-60)/BASE_W);
 addEventListener("wheel", e=>{
   if(!$("reader-view").classList.contains("open")) return;
   if(e.ctrlKey){ e.preventDefault(); setZoom(S.zoom + (e.deltaY<0?.1:-.1)); }
@@ -794,13 +688,13 @@ function renderDrawer(){
     const c = document.createElement("div"); c.className="bmcard";
     c.innerHTML = `<span class="chip" style="background:${colors[b.color]}"></span>
       <div class="pg px">PG ${b.page}</div>
-      <div class="cap">${caption((b.page-1)%PAGES.length)}</div>
+      <div class="cap">${caption(b.page)}</div>
       <button class="rm" title="Remove">✕</button>`;
     c.onclick = e=>{
       if(e.target.classList.contains("rm")){
         S.bookmarks = S.bookmarks.filter(x=>x!==b); persist(); updateChrome(); return;
       }
-      S.pageNo = b.page; persist(); renderPage();
+      if(pageFlip){ pageFlip.turnToPage(b.page-1); syncFromEngine(); }
     };
     list.appendChild(c);
   });
@@ -815,9 +709,9 @@ $("btn-drawer").onclick = ()=>$("drawer").classList.toggle("open");
 $("btn-drawer-x").onclick = ()=>$("drawer").classList.remove("open");
 
 /* ================= HIGHLIGHTS ================= */
-function applyHighlights(){
-  const t = $("ptext");
-  S.highlights.filter(h=>h.page===S.pageNo).forEach(h=>{
+function applyHighlightsTo(pageEl, pageNo){
+  const t = pageEl.querySelector(".ptext"); if(!t) return;
+  S.highlights.filter(h=>h.page===pageNo).forEach(h=>{
     const walker = document.createTreeWalker(t, NodeFilter.SHOW_TEXT);
     let node; const full = t.textContent;
     const at = full.indexOf(h.quote); if(at<0) return;
@@ -832,7 +726,8 @@ function applyHighlights(){
           const span = document.createElement("span");
           span.className = "hl-"+h.color; span.title="Click to remove highlight";
           range.surroundContents(span);
-          span.onclick = ()=>{ S.highlights = S.highlights.filter(x=>x!==h); persist(); renderPage(); };
+          span.onclick = ()=>{ S.highlights = S.highlights.filter(x=>x!==h); persist();
+            fillPage(pageNo-1, true); };
         }catch(e){}
         break;
       }
@@ -844,7 +739,8 @@ document.addEventListener("mouseup", e=>{
   const pop = $("hlpop");
   if(!$("reader-view").classList.contains("open")) return;
   const sel = getSelection();
-  if(sel && !sel.isCollapsed && $("ptext").contains(sel.anchorNode)){
+  if(sel && !sel.isCollapsed && sel.anchorNode && sel.anchorNode.parentElement &&
+     sel.anchorNode.parentElement.closest(".ptext")){
     lastSel = sel.toString();
     const r = sel.getRangeAt(0).getBoundingClientRect();
     const rv = $("reader-view").getBoundingClientRect();
@@ -860,17 +756,25 @@ document.querySelectorAll("#hlpop .bc").forEach(el=>{
     if(!lastSel) return;
     S.highlights.push({page:S.pageNo, quote:lastSel, color:el.dataset.h});
     persist(); getSelection().removeAllRanges();
-    $("hlpop").style.display="none"; renderPage();
+    $("hlpop").style.display="none";
+    fillPage(S.pageNo-1, true);
   };
 });
 $("hlpop").querySelector(".clear").onclick = ()=>{ getSelection().removeAllRanges(); $("hlpop").style.display="none"; };
 
 /* ================= VIEW SWITCHING / CHROME ================= */
 function openReader(){
+  if(!window.St || !St.PageFlip){
+    $("shelf-view").style.display="none";
+    $("reader-view").classList.add("open");
+    $("cdn-error").style.display="grid";
+    return;
+  }
   $("shelf-view").style.display="none";
   $("reader-view").classList.add("open");
   $("booktitle").textContent = BOOK.title+" — "+BOOK.author;
-  renderPage();
+  buildFlipbook(S.pageNo-1);
+  updateChrome();
 }
 $("btn-back").onclick = ()=>{
   $("reader-view").classList.remove("open");
@@ -878,15 +782,6 @@ $("btn-back").onclick = ()=>{
   $("booktitle").textContent = "";
   $("drawer").classList.remove("open");
 };
-$("btn-prev").onclick = ()=>go(-1,false);
-$("btn-next").onclick = ()=>go(1,false);
-$("btn-prev50").onclick = ()=>go(-1,true);
-$("btn-next50").onclick = ()=>go(1,true);
-document.addEventListener("keydown", e=>{
-  if(!$("reader-view").classList.contains("open")) return;
-  if(e.key==="ArrowLeft"||e.key==="PageUp") go(-1, e.shiftKey);
-  if(e.key==="ArrowRight"||e.key==="PageDown") go(1, e.shiftKey);
-});
 
 /* footer auto-hide */
 let hideTimer;

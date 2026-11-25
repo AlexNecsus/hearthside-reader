@@ -36,9 +36,13 @@ If fonts or state look stale after an update, hard-refresh with **Ctrl+Shift+R**
 ### Mockup controls
 
 - **Shelf:** click a book to open the reader; click the lamp to toggle its light
-- **Pages:** drag from the page's left/right edge (curl), or use ‹ › (±1 page),
+- **Pages:** grab a page **corner** and drag (realistic curl, powered by
+  [StPageFlip](https://github.com/Nodlik/StPageFlip), MIT), or use ‹ › (±1 page),
   « » (±50), arrow keys (Shift = ±50)
 - **Zoom:** − / + buttons, fit-width, or Ctrl + mouse wheel
+
+Note: the mockup loads StPageFlip and its pixel font from CDNs — it needs an
+internet connection. The production app will bundle everything locally.
 - **Bookmark:** ribbon button toggles; list button opens the bookmark drawer
 - **Highlight:** select text on the page → color popup; click a highlight to remove
 - **Title bar:** theme (dark/light) and motion (full/reduced/off) toggles
