@@ -207,8 +207,10 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 
 /* ---- drag page curl: thin vertical slices following a cylindrical bend ---- */
 .leaf{position:absolute;top:0;left:0;z-index:6;transform-style:preserve-3d;pointer-events:none}
-.slice{position:absolute;top:0;height:100%;overflow:hidden;backface-visibility:hidden}
-.slice.back{background:linear-gradient(90deg,var(--paper-back),var(--paper) 50%,var(--paper-back))}
+.seg{position:absolute;top:0;height:100%;transform-style:preserve-3d}
+.slice{position:absolute;inset:0;overflow:hidden;backface-visibility:hidden}
+.slice.back{transform:rotateY(180deg);
+  background:linear-gradient(90deg,var(--paper-back),var(--paper) 50%,var(--paper-back))}
 .slice-inner{
   position:relative;height:100%;
   background:var(--paper);color:var(--paper-ink);
@@ -598,7 +600,7 @@ function updateChrome(){
 }
 
 /* ---- navigation: single arrow = 1 page, double arrow = 50 ---- */
-const SLICES = 28;
+const SLICES = 40;
 const AMAX = 165*Math.PI/180, AMAX_DEG = 165;
 let curl = null;
 
@@ -636,58 +638,57 @@ function startCurl(dir, fx, nextPageNo){
   const leaf = document.createElement("div");
   leaf.className = "leaf";
   leaf.style.width = W+"px"; leaf.style.height = H+"px";
-  const sw = W/SLICES, fronts = [], backs = [];
+  const sw = W/SLICES, segs = [];
   for(let i=0;i<SLICES;i++){
+    const seg = document.createElement("div");
+    seg.className = "seg";
+    seg.style.left = (i*sw)+"px"; seg.style.width = (sw+1)+"px";
+    seg.style.transformOrigin = dir>0 ? "left center" : "right center";
     const f = document.createElement("div");
     f.className = "slice front";
-    f.style.left = (i*sw)+"px"; f.style.width = (sw+0.7)+"px";
     const inner = document.createElement("div");
     inner.className = "slice-inner";
     inner.style.width = W+"px";
     inner.style.transform = "translateX("+(-i*sw)+"px)";
     inner.innerHTML = oldHTML;
-    f.appendChild(inner); leaf.appendChild(f); fronts.push(f);
+    f.appendChild(inner);
     const b = document.createElement("div");
     b.className = "slice back";
-    b.style.left = (i*sw)+"px"; b.style.width = (sw+0.7)+"px";
-    leaf.appendChild(b); backs.push(b);
+    seg.appendChild(f); seg.appendChild(b);
+    leaf.appendChild(seg); segs.push({seg, f});
   }
   const shadow = document.createElement("div");
   shadow.className = "curlshadow";
   wrap.appendChild(shadow); wrap.appendChild(leaf);
-  curl = {dir, fx, W, H, sw, leaf, fronts, backs, shadow, oldPage, tilt:0};
+  curl = {dir, fx, W, H, sw, leaf, segs, shadow, oldPage, tilt:0};
   updateCurl();
 }
 
+/* position of a page x-coordinate on the curl curve (flat part → half-cylinder → tail) */
+function curvePoint(u, fxm, R){
+  if(u <= fxm) return [u, 0, 0];
+  const d = u-fxm, a = d/R;
+  if(a <= AMAX) return [fxm + R*Math.sin(a), R*(1-Math.cos(a)), a*180/Math.PI];
+  const L = d - R*AMAX;
+  return [fxm + R*Math.sin(AMAX) + L*Math.cos(AMAX),
+          R*(1-Math.cos(AMAX)) + L*Math.sin(AMAX), AMAX_DEG];
+}
+
+/* each segment anchors its flat-side edge exactly on the curve → no gaps */
 function updateCurl(){
   const c = curl; if(!c) return;
-  const {dir, fx, W, sw} = c;
-  const R = W*0.22;
+  const {dir, fx, W} = c;
+  const R = W*0.22, fxm = dir>0 ? fx : W-fx;
   for(let i=0;i<SLICES;i++){
-    const cx = (i+0.5)*sw;
-    const cxm = dir>0 ? cx : W-cx;
-    const fxm = dir>0 ? fx : W-fx;
-    let sxm, sz=0, rot=0;
-    if(cxm <= fxm){ sxm = cxm; }
-    else{
-      const d = cxm - fxm, a = d/R;
-      if(a <= AMAX){
-        sxm = fxm + R*Math.sin(a);
-        sz = R*(1-Math.cos(a));
-        rot = a*180/Math.PI;
-      }else{
-        const L = d - R*AMAX;
-        sxm = fxm + R*Math.sin(AMAX) + L*Math.cos(AMAX);
-        sz = R*(1-Math.cos(AMAX)) + L*Math.sin(AMAX);
-        rot = AMAX_DEG;
-      }
-    }
-    const sx = dir>0 ? sxm : W-sxm;
-    const dx = sx-cx;
-    const rotD = dir>0 ? rot : -rot;
-    c.fronts[i].style.transform = "translate3d("+dx+"px,0,"+sz+"px) rotateY("+rotD+"deg)";
-    c.fronts[i].style.filter = rot>1 ? "brightness("+(1-0.18*Math.min(rot,120)/120)+")" : "";
-    c.backs[i].style.transform = "translate3d("+dx+"px,0,"+sz+"px) rotateY("+(rotD+180)+"deg)";
+    const x0 = i*c.sw;
+    const u0 = dir>0 ? x0 : W-(x0+c.sw);
+    const p = curvePoint(u0, fxm, R);
+    const Ax = dir>0 ? p[0] : W-p[0];
+    const anchorX = dir>0 ? x0 : x0+c.sw;
+    const rot = dir>0 ? p[2] : -p[2];
+    c.segs[i].seg.style.transform =
+      "translate3d("+(Ax-anchorX)+"px,0,"+p[1]+"px) rotateY("+rot+"deg)";
+    c.segs[i].f.style.filter = p[2]>1 ? "brightness("+(1-0.18*Math.min(p[2],120)/120)+")" : "";
   }
   c.shadow.style.left = (fx-45)+"px";
   c.shadow.style.opacity = Math.min(1, Math.abs((dir>0 ? W-fx : fx)/W)*2);
@@ -711,6 +712,7 @@ function endCurl(commit){
   const c = curl; if(!c) return;
   curl = null;
   c.leaf.remove(); c.shadow.remove();
+  $("paper").style.userSelect = "";
   if(!commit){ S.pageNo = c.oldPage; persist(); renderPage(); }
   flipping = false;
 }
@@ -727,12 +729,16 @@ $("paper").addEventListener("pointerdown", e=>{
   if(dir>0 && S.pageNo>=TOTAL) return;
   if(dir<0 && S.pageNo<=1) return;
   grab = {dir, x0:e.clientX, y0:e.clientY, rect, active:false};
+  e.preventDefault();
 });
 document.addEventListener("pointermove", e=>{
   if(!grab) return;
   if(!grab.active){
     if(Math.abs(e.clientX-grab.x0) <= 8) return;
     grab.active = true;
+    getSelection().removeAllRanges();
+    $("hlpop").style.display = "none";
+    $("paper").style.userSelect = "none";
     startCurl(grab.dir, grab.dir>0 ? grab.rect.width*0.98 : grab.rect.width*0.02, S.pageNo+grab.dir);
   }
   const rect = grab.rect;
