@@ -1,0 +1,7 @@
+{
+  "name": "flip-test",
+  "private": true,
+  "description": "Visual regression harness for the mockup page-flip (puppeteer screenshots)",
+  "scripts": { "test": "node test.js" },
+  "dependencies": { "puppeteer": "^24.0.0" }
+}

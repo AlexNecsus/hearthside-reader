@@ -160,13 +160,16 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 #reader-view{height:calc(100% - 44px);position:relative;display:none}
 #reader-view.open{display:block}
 #stage{
-  position:absolute;inset:0;overflow:auto;
+  position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;
   display:flex;justify-content:center;align-items:flex-start;
   padding:34px 20px 90px;
   background:
     radial-gradient(1200px 500px at 50% -100px, rgba(90,163,163,.05), transparent 60%),
     var(--room);
 }
+/* calm the library's default 2000px perspective: less tilt = page reads as
+   turning sheet, not a detached plane */
+.stf__block{perspective:4200px!important}
 #paperwrap{position:relative;flex:none;margin:auto 0}
 /* StPageFlip page surface */
 .fpage{
@@ -550,12 +553,16 @@ function renderShelf(){
 
 /* ================= FLIP ENGINE (StPageFlip) ================= */
 const BASE_W = 620, BASE_H = 820;
-const flipMs = () => S.motion==="full" ? 550 : S.motion==="reduced" ? 200 : 1;
+const flipMs = () => S.motion==="full" ? 700 : S.motion==="reduced" ? 200 : 1;
 
 function buildFlipbook(startIdx){
   const host = $("flipbook");
   if(pageFlip){ try{ pageFlip.destroy(); }catch(e){} pageFlip = null; }
   host.innerHTML = "";
+  // pin host to exactly one page width: portrait mode only engages while
+  // the container is narrower than 2 page widths (checked on every resize)
+  host.style.width = Math.round(BASE_W*S.zoom)+"px";
+  host.style.height = Math.round(BASE_H*S.zoom)+"px";
   pageEls = [];
   for(let i=0;i<TOTAL;i++){
     const d = document.createElement("div");
