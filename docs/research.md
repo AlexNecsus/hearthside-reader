@@ -214,26 +214,29 @@ the token set; warmth comes from lavender/sage counterpoint, not temperature.
 
 ### Page transition
 
-- **Ship:** a **drag-driven page curl** — Apple Books style. Grab the page's
-  right or left edge (~18% strip) and drag: the page bends around a moving
-  half-cylinder that follows the pointer's direction, position and speed.
-  Release past ~40% completes the turn; otherwise the page settles back.
-  Buttons and arrow keys auto-play the same curl (320 ms).
-- **Technique (validated in mockup v3):** the page is split into ~28 thin
-  vertical slices whose rotations/positions are computed analytically along
-  the curl curve each frame. Pure CSS 3D transforms — no canvas, no WebGL —
-  and because all geometry derives from the page's own CSS box, **it stays
-  correct at any zoom level**. In production the slices show the PDFium-rendered
-  bitmap via `background-position` offsets (simpler and faster than the
-  mockup's DOM clones).
-- **Setting:** Motion: Full (curl) / Reduced (60 ms fade) / Off (instant).
-  Defaults to respecting OS reduced-motion.
-- **Caveats to guard in production:** navigation locks mid-flip; the gesture
-  only starts in the edge strips so text selection never conflicts; the leaf
-  is a snapshot, so zoom during a flip is ignored until it settles; if the
-  target page bitmap isn't cached yet, render completes before the curl starts.
-- **Rejected:** shader/canvas page-curl simulation (GPU cost, complexity,
-  and failure modes at extreme zoom for negligible gain over slices).
+- **Ship:** a realistic **drag-driven page curl** — Apple Books style. Grab a
+  page corner/edge and pull: the page peels and follows the pointer's
+  direction, position and speed; release past a threshold to complete the
+  turn, or it settles back. Buttons/keys auto-play the same flip.
+- **Engine:** [StPageFlip](https://github.com/Nodlik/StPageFlip) (MIT) —
+  purpose-built flip physics (soft page shading, corner grab zones,
+  snap-back), used in the mockup via CDN and bundleable locally in
+  production. Constraint: it needs a **fixed-size host**, so zoom = rebuild
+  the flip view at the new size (fine for button-based zoom; pinch-zoom with
+  live resize needs testing). Single-page portrait mode; landscape spread
+  remains a Phase-2 option.
+- **Production note:** PDFium renders bitmaps, so production pages can be fed
+  to the engine as images, or the same DOM-text-layer approach as the mockup
+  can be reused (bitmaps + positioned text layer inside each page element).
+- **Setting:** Motion: Full (~550 ms flip) / Reduced (~200 ms) / Off
+  (instant jumps). Defaults to respecting OS reduced-motion.
+- **Caveats:** page content is re-parented by the library, so overlays
+  (ribbon) live *outside* the flip host; ±50 jumps and bookmark jumps use
+  instant `turnToPage` rather than animating through dozens of pages.
+- **Rejected:** hand-rolled slice curl (two mockup iterations produced
+  seam/ghosting artifacts — retired), shader/canvas curl simulation (GPU
+  cost, zoom complexity; revisit only if StPageFlip proves limiting with
+  real PDF bitmaps).
 
 ---
 
