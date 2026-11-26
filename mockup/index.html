@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
+<script src="vendor/page-flip.js"></script>
 <style>
 /* ============ TOKENS ============ */
 :root{
@@ -202,6 +202,24 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
   background:var(--paper);color:var(--paper-ink);padding:40px;font-size:14px;line-height:1.8;
 }
 
+/* one-page mode: slider pages + static stack edges anchoring the page */
+#paperwrap.single #flipbook{position:relative}
+.spage{
+  position:absolute;inset:0;background:var(--paper);color:var(--paper-ink);
+  box-shadow:4px 4px 0 0 var(--panel-edge);
+}
+.spclip{position:absolute;inset:0;overflow:hidden}
+#paperwrap.single #flipbook::before,
+#paperwrap.single #flipbook::after{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:var(--paper-back);box-shadow:3px 3px 0 rgba(0,0,0,.25);
+  transform:translate(-10px,5px);
+}
+#paperwrap.single #flipbook::after{
+  background:var(--paper);box-shadow:2px 2px 0 rgba(0,0,0,.2);
+  transform:translate(-5px,2px);
+}
+
 /* ============ RIBBON BOOKMARK ============ */
 #ribbon{
   position:absolute;top:-2px;right:calc(26px * var(--zoom));
@@ -248,6 +266,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .fbtn:active{transform:translateY(1px)}
 .fbtn svg{width:15px;height:15px;shape-rendering:crispEdges}
 .fbtn.bookmarked{color:var(--lavender)}
+.fbtn.on{color:var(--teal-bright)}
 .fsep{width:2px;height:22px;background:var(--panel-edge);margin:0 4px}
 #pageind{font-size:9px;color:var(--ink);min-width:96px;text-align:center}
 #zoomind{font-size:9px;color:var(--ink-dim);min-width:44px;text-align:center}
@@ -392,8 +411,11 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
     <button class="fbtn" id="btn-zout" title="Zoom out">−</button>
     <span id="zoomind" class="px">100%</span>
     <button class="fbtn" id="btn-zin" title="Zoom in">+</button>
-    <button class="fbtn" id="btn-fit" title="Fit width">
+    <button class="fbtn" id="btn-fit" title="Fit width (click again to restore)">
       <svg viewBox="0 0 16 16"><rect x="2" y="3" width="2" height="10" fill="currentColor"/><rect x="12" y="3" width="2" height="10" fill="currentColor"/><rect x="5" y="6" width="6" height="1.6" fill="currentColor"/><rect x="5" y="9" width="6" height="1.6" fill="currentColor"/></svg>
+    </button>
+    <button class="fbtn" id="btn-mode" title="Toggle one-page / book view">
+      <svg id="mode-spread" viewBox="0 0 16 16"><rect x="2" y="3" width="5" height="10" fill="currentColor"/><rect x="9" y="3" width="5" height="10" fill="currentColor"/></svg>
     </button>
     <div class="fsep"></div>
     <button class="fbtn" id="btn-bookmark" title="Bookmark this page">
@@ -505,8 +527,8 @@ const store = {
   save(s){ localStorage.setItem("hearthside-mock-v2", JSON.stringify(s)); }
 };
 let S = Object.assign({theme:"dark", motion:(matchMedia("(prefers-reduced-motion: reduce)").matches?"reduced":"full"),
-  pageNo:1, zoom:1, lamp:true, bookmarks:[], highlights:[], ribbonColor:"lavender"}, store.load());
-let lastSel = null, pageFlip = null, pageEls = [];
+  pageNo:1, zoom:1, lamp:true, mode:"spread", bookmarks:[], highlights:[], ribbonColor:"lavender"}, store.load());
+let lastSel = null, pageFlip = null, pageEls = [], fitPrev = null;
 const persist = () => store.save(S);
 const $ = id => document.getElementById(id);
 
@@ -570,10 +592,15 @@ function buildFlipbook(startIdx){
     if(!document.contains(host)) $("paperwrap").insertBefore(host, $("ribbon"));
   }
   host.innerHTML = "";
-  // full-book spread: host is exactly two page widths (native landscape mode)
-  host.style.width = Math.round(2*BASE_W*S.zoom)+"px";
+  // the library sets min-width/min-height on the host and destroy() doesn't clean up
+  host.style.minWidth = host.style.minHeight = host.style.maxWidth = "";
+  // spread: host exactly 2 page widths (landscape); single: exactly 1 (portrait)
+  const pagesWide = S.mode==="spread" ? 2 : 1;
+  host.style.width = Math.round(pagesWide*BASE_W*S.zoom)+"px";
   host.style.height = Math.round(BASE_H*S.zoom)+"px";
+  $("paperwrap").classList.toggle("single", S.mode==="single");
   pageEls = [];
+  if(S.mode==="single"){ buildSingle(host); return; }
   for(let i=0;i<TOTAL;i++){
     const d = document.createElement("div");
     d.className = "fpage";
@@ -583,7 +610,8 @@ function buildFlipbook(startIdx){
     width: Math.round(BASE_W*S.zoom),
     height: Math.round(BASE_H*S.zoom),
     size: "fixed",
-    usePortrait: false,
+    usePortrait: S.mode==="single",
+    singlePage: S.mode==="single",
     showCover: false,
     drawShadow: true,
     maxShadowOpacity: .35,
@@ -595,14 +623,123 @@ function buildFlipbook(startIdx){
     useMouseEvents: true,
     mobileScrollSupport: false,
     autoSize: false,
-    startPage: startIdx - (startIdx%2)
+    startPage: S.mode==="spread" ? startIdx - (startIdx%2) : startIdx
   });
   pageFlip.loadFromHTML(host.querySelectorAll(".fpage"));
   pageFlip.on("flip", syncFromEngine);
+  pageFlip.on("changeState", s => {
+    fillAround(pageFlip.getCurrentPageIndex());
+    if(s.data !== "read") foldRibbon();
+    else updateChrome();
+  });
   fillAround(startIdx);
 }
+
+/* fold the ribbon back and keep it hidden until the page settles */
+function foldRibbon(){
+  const rb = $("ribbon");
+  if(!rb.classList.contains("show") || rb.classList.contains("leaving")) return;
+  rb.classList.add("leaving");
+  setTimeout(()=>{ rb.className = ""; }, 220);
+}
+
+/* ================= ONE-PAGE MODE (drag-follow slide) ================= */
+let sp = null, spGrab = null;
+
+function buildSingle(host){
+  pageFlip = null; sp = null;
+  const clip = document.createElement("div");
+  clip.className = "spclip";
+  const a = document.createElement("div"), b = document.createElement("div");
+  a.className = b.className = "spage";
+  host.appendChild(clip);
+  clip.appendChild(a); clip.appendChild(b);
+  spRender(a, S.pageNo);
+  b.style.display = "none";
+  sp = { cur:a, nxt:b, anim:false };
+  host.addEventListener("pointerdown", spPointerDown);
+}
+function spRender(el, pageNo){
+  el.innerHTML = pageHTML(pageNo-1);
+  applyHighlightsTo(el, pageNo);
+}
+function spPrepare(dir, target){
+  spRender(sp.nxt, target);
+  sp.nxt.style.display = "";
+  sp.nxt.style.transition = "none";
+  sp.nxt.style.transform = "translateX("+(dir>0?100:-100)+"%)";
+  sp.nxt.getBoundingClientRect();
+}
+function spFinalize(target){
+  const old = sp.cur;
+  sp.cur = sp.nxt; sp.nxt = old;
+  sp.nxt.style.display = "none";
+  sp.cur.style.transition = "none";
+  sp.cur.style.transform = "translateX(0)";
+  sp.anim = false;
+  S.pageNo = target; persist(); updateChrome();
+}
+function doSlide(dir, target){
+  if(!sp || sp.anim) return;
+  target = Math.min(TOTAL, Math.max(1, target));
+  if(target === S.pageNo) return;
+  const dur = S.motion==="full" ? 260 : S.motion==="reduced" ? 120 : 0;
+  foldRibbon();
+  if(dur === 0){ spRender(sp.cur, target); S.pageNo = target; persist(); updateChrome(); return; }
+  spPrepare(dir, target);
+  sp.anim = true;
+  sp.cur.style.transition = sp.nxt.style.transition = "transform "+dur+"ms ease-out";
+  sp.cur.style.transform = "translateX("+(dir>0?-100:100)+"%)";
+  sp.nxt.style.transform = "translateX(0)";
+  setTimeout(()=>spFinalize(target), dur);
+}
+function spPointerDown(e){
+  if(!sp || sp.anim) return;
+  const r = $("flipbook").getBoundingClientRect();
+  const x = e.clientX - r.left;
+  let dir = 0;
+  if(x > r.width*0.72) dir = 1; else if(x < r.width*0.28) dir = -1; else return;
+  if(dir>0 && S.pageNo>=TOTAL) return;
+  if(dir<0 && S.pageNo<=1) return;
+  spGrab = {dir, x0:e.clientX, w:r.width, started:false, dx:0};
+  e.preventDefault();
+}
+document.addEventListener("pointermove", e=>{
+  if(!spGrab || !sp) return;
+  let dx = e.clientX - spGrab.x0;
+  dx = spGrab.dir>0 ? Math.min(0,dx) : Math.max(0,dx);
+  if(!spGrab.started){
+    if(Math.abs(dx) <= 8) return;
+    spGrab.started = true;
+    foldRibbon();
+    $("hlpop").style.display = "none";
+    spPrepare(spGrab.dir, S.pageNo+spGrab.dir);
+  }
+  spGrab.dx = dx;
+  e.preventDefault();
+  const off = spGrab.dir>0 ? spGrab.w : -spGrab.w;
+  sp.cur.style.transform = "translateX("+dx+"px)";
+  sp.nxt.style.transform = "translateX("+(off+dx)+"px)";
+});
+document.addEventListener("pointerup", ()=>{
+  if(!spGrab || !sp) return;
+  const g = spGrab; spGrab = null;
+  if(!g.started) return;
+  const dur = S.motion==="full" ? 200 : S.motion==="reduced" ? 100 : 0;
+  const commit = Math.abs(g.dx) > g.w*0.25;
+  sp.cur.style.transition = sp.nxt.style.transition = dur ? "transform "+dur+"ms ease-out" : "none";
+  if(commit){
+    sp.anim = true;
+    sp.cur.style.transform = "translateX("+(g.dir>0?-g.w:g.w)+"px)";
+    sp.nxt.style.transform = "translateX(0)";
+    setTimeout(()=>spFinalize(S.pageNo+g.dir), dur);
+  }else{
+    sp.cur.style.transform = "translateX(0)";
+    sp.nxt.style.transform = "translateX("+(g.dir>0?g.w:-g.w)+"px)";
+    setTimeout(()=>{ if(sp){ sp.nxt.style.display = "none"; sp.cur.style.transition = "none"; } }, dur);
+  }
+});
 function rebuildFlipbook(){
-  if(!pageFlip) return;
   buildFlipbook(S.pageNo-1);
   updateChrome();
 }
@@ -615,36 +752,41 @@ function syncFromEngine(){
 }
 
 /* lazy page content: 300 skeleton pages, text filled only around the current one */
+function pageHTML(i){
+  return `<div class="pagepad">
+      <div class="ptext">${PAGES[i%PAGES.length].split("\n\n").map(p=>`<p>${p.replace(/\n/g,"<br>")}</p>`).join("")}</div>
+      <div class="pnum">— ${i+1} —</div>
+    </div>`;
+}
 function fillPage(i, force){
   if(i<0 || i>=TOTAL) return;
   const el = pageEls[i];
   if(el.dataset.filled && !force) return;
   el.dataset.filled = "1";
-  el.innerHTML = `<div class="pagepad">
-      <div class="ptext">${PAGES[i%PAGES.length].split("\n\n").map(p=>`<p>${p.replace(/\n/g,"<br>")}</p>`).join("")}</div>
-      <div class="pnum">— ${i+1} —</div>
-    </div>`;
+  el.innerHTML = pageHTML(i);
   applyHighlightsTo(el, i+1);
 }
 function fillAround(center){
-  for(let i=center-2;i<=center+2;i++) fillPage(i);
+  for(let i=center-3;i<=center+3;i++) fillPage(i);
 }
 
 /* ================= READER CHROME ================= */
 function caption(pageNo){ return PAGES[(pageNo-1)%PAGES.length].split("\n")[0].slice(0,72)+"…"; }
 
 function updateChrome(){
-  const right = Math.min(S.pageNo+1, TOTAL);
-  $("pageind").textContent = "PG "+S.pageNo+"–"+right+" / "+TOTAL;
+  $("pageind").textContent = S.mode==="spread"
+    ? "PG "+S.pageNo+"–"+Math.min(S.pageNo+1,TOTAL)+" / "+TOTAL
+    : "PG "+S.pageNo+" / "+TOTAL;
   $("zoomind").textContent = Math.round(S.zoom*100)+"%";
   document.documentElement.style.setProperty("--zoom", S.zoom);
+  const visible = S.mode==="spread" ? [S.pageNo, S.pageNo+1] : [S.pageNo];
   $("btn-bookmark").classList.toggle("bookmarked",
-    S.bookmarks.some(b=>b.page===S.pageNo || b.page===S.pageNo+1));
+    S.bookmarks.some(b=>visible.includes(b.page)));
   // ribbon sits on the top-right corner of whichever visible page is bookmarked
-  const rb = $("ribbon"), bm = S.bookmarks.find(b=>b.page===S.pageNo || b.page===S.pageNo+1);
+  const rb = $("ribbon"), bm = S.bookmarks.find(b=>visible.includes(b.page));
   if(!rb.classList.contains("leaving")){
     rb.className = bm ? "show c-"+bm.color : "";
-    rb.style.right = bm && bm.page===S.pageNo
+    rb.style.right = bm && S.mode==="spread" && bm.page===S.pageNo
       ? "calc(50% + 26px * var(--zoom))" : "calc(26px * var(--zoom))";
   }
   const pr = $("progress"); pr.innerHTML = "";
@@ -655,14 +797,34 @@ function updateChrome(){
 }
 
 /* navigation helpers */
-function navStep(dir){ if(!pageFlip) return; dir>0 ? pageFlip.flipNext() : pageFlip.flipPrev(); }
+function navStep(dir){
+  if(S.mode==="single"){ doSlide(dir, S.pageNo+dir); return; }
+  if(!pageFlip) return; dir>0 ? pageFlip.flipNext() : pageFlip.flipPrev();
+}
 function navJump(dir){
+  if(S.mode==="single"){ doSlide(dir, S.pageNo + dir*50); return; }
   if(!pageFlip) return;
   const cur = pageFlip.getCurrentPageIndex();
   let target = Math.min(TOTAL-2, Math.max(0, cur + dir*50));
   target -= target%2;
   pageFlip.turnToPage(target);
   syncFromEngine();
+}
+/* fast transition to a target page (bookmark jumps): riffle in book view, quick slide in one-page */
+function gotoPageAnimated(targetIdx){
+  if(S.mode==="single"){ doSlide(targetIdx+1>S.pageNo?1:-1, targetIdx+1); return; }
+  if(!pageFlip) return;
+  const cur = pageFlip.getCurrentPageIndex();
+  if(targetIdx === cur){ syncFromEngine(); return; }
+  if(S.motion === "off"){ pageFlip.turnToPage(targetIdx); syncFromEngine(); return; }
+  const sheets = Math.max(1, Math.ceil(Math.abs(targetIdx-cur) / 2));
+  const per = Math.max(70, Math.min(180, Math.round(900/sheets)));
+  const st = pageFlip.getSettings(), orig = st.flippingTime;
+  st.flippingTime = per;
+  let restored = false;
+  const restore = s => { if(s.data==="read" && !restored){ restored = true; st.flippingTime = orig; } };
+  pageFlip.on("changeState", restore);
+  pageFlip.flip(targetIdx, "top");
 }
 $("btn-prev").onclick = ()=>navStep(-1);
 $("btn-next").onclick = ()=>navStep(1);
@@ -675,16 +837,42 @@ document.addEventListener("keydown", e=>{
 });
 
 /* zoom: the engine needs a fixed-size host, so zoom = rebuild at new size */
-function setZoom(z){
+function setZoom(z, fromFit){
   S.zoom = Math.min(2, Math.max(.4, Math.round(z*20)/20));
   persist();
+  if(!fromFit){ fitPrev = null; updateFitBtn(); }
   if($("reader-view").classList.contains("open")) rebuildFlipbook();
   else document.documentElement.style.setProperty("--zoom", S.zoom);
   updateChrome();
 }
+function updateFitBtn(){ $("btn-fit").classList.toggle("on", fitPrev!==null); }
 $("btn-zin").onclick = ()=>setZoom(S.zoom+.1);
 $("btn-zout").onclick = ()=>setZoom(S.zoom-.1);
-$("btn-fit").onclick = ()=>setZoom(($("stage").clientWidth-60)/(2*BASE_W));
+$("btn-fit").onclick = ()=>{
+  if(fitPrev !== null){ const z = fitPrev; fitPrev = null; updateFitBtn(); setZoom(z, true); }
+  else{
+    fitPrev = S.zoom; updateFitBtn();
+    const pagesWide = S.mode==="spread" ? 2 : 1;
+    setZoom(($("stage").clientWidth-60)/(pagesWide*BASE_W), true);
+  }
+};
+
+/* one-page / book view toggle */
+const MODE_ICONS = {
+  spread: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="5" height="10" fill="currentColor"/><rect x="9" y="3" width="5" height="10" fill="currentColor"/></svg>',
+  single: '<svg viewBox="0 0 16 16"><rect x="5" y="3" width="6" height="10" fill="currentColor"/></svg>'
+};
+function updateModeBtn(){
+  $("btn-mode").innerHTML = MODE_ICONS[S.mode];
+  $("btn-mode").classList.toggle("on", S.mode==="single");
+  $("btn-mode").title = S.mode==="spread" ? "Book view — click for one-page" : "One-page — click for book view";
+}
+$("btn-mode").onclick = ()=>{
+  S.mode = S.mode==="spread" ? "single" : "spread";
+  if(S.mode==="spread" && S.pageNo%2===0) S.pageNo = Math.max(1, S.pageNo-1);
+  persist(); updateModeBtn();
+  if($("reader-view").classList.contains("open")) rebuildFlipbook();
+};
 addEventListener("wheel", e=>{
   if(!$("reader-view").classList.contains("open")) return;
   if(e.ctrlKey){ e.preventDefault(); setZoom(S.zoom + (e.deltaY<0?.1:-.1)); }
@@ -720,7 +908,11 @@ function renderDrawer(){
       if(e.target.classList.contains("rm")){
         S.bookmarks = S.bookmarks.filter(x=>x!==b); persist(); updateChrome(); return;
       }
-      if(pageFlip){ const i = b.page-1; pageFlip.turnToPage(i - i%2); syncFromEngine(); }
+      if(pageFlip || S.mode==="single"){
+        let i = b.page-1;
+        if(S.mode==="spread") i -= i%2;
+        gotoPageAnimated(i);
+      }
     };
     list.appendChild(c);
   });
@@ -823,7 +1015,7 @@ document.addEventListener("mousemove", e=>{
 document.addEventListener("keydown", pokeFooter);
 
 /* ================= BOOT ================= */
-applySettings(); renderShelf(); pokeFooter();
+applySettings(); renderShelf(); pokeFooter(); updateModeBtn();
 </script>
 </body>
 </html>
