@@ -214,28 +214,32 @@ the token set; warmth comes from lavender/sage counterpoint, not temperature.
 
 ### Page transition
 
-- **Ship:** a realistic **drag-driven page curl in full-book spread mode** —
-  two pages side by side with a center spine, like an open book. Grab either
-  page's corner and pull: the sheet peels and follows the pointer's
-  direction, position and speed; release past the spine to complete, or it
-  settles back. Both directions stay physically attached to the book —
-  backward flips turn the left page around the spine, which solved the
-  "page appears out of nowhere" problem of single-page mode. Buttons/keys
-  auto-play the same flip (one sheet = 2 pages).
-- **Engine:** [StPageFlip](https://github.com/Nodlik/StPageFlip) (MIT), in
-  its native landscape spread geometry. Hard-won configuration notes:
-  the host must be exactly 2 page-widths wide; `destroy()` removes the host
-  element itself (re-insert on rebuild); portrait mode silently degrades to
-  landscape when the host is too wide; `flipPrev()` requires corner-click
-  enabled. All encoded in the mockup + `tools/flip-test` regression harness.
-- **Production note:** PDFium renders bitmaps — production pages feed the
-  engine as images, or DOM bitmap+text-layer elements like the mockup.
-- **Setting:** Motion: Full (~700 ms flip) / Reduced (~200 ms) / Off
-  (instant jumps). Defaults to respecting OS reduced-motion.
-- **Rejected:** single-page portrait mode (library bugs + unanchored
-  backward flips), hand-rolled slice curl (seam artifacts), shader/canvas
-  curl (GPU cost, zoom complexity; revisit only if StPageFlip proves
-  limiting with real bitmaps).
+- **Two modes, two correct physics** (validated in mockup):
+  - **Book view (default):** full two-page spread with a center spine.
+    Corner-grab drag curl in both directions — sheets stay physically
+    attached to the book (StPageFlip landscape geometry).
+  - **One-page view:** single page with a **drag-follow slide transition**
+    (grab page edges, release past 25% to commit). A slide is the honest
+    animation for a lone centered page — a curl's page would have to fly in
+    from empty room on the left (verified in testing). This mirrors Apple's
+    own Slide/Curl/None model.
+- **Engine:** a vendored MIT fork of [StPageFlip](https://github.com/Nodlik/StPageFlip)
+  (marvellousPtc/react-pageflip core, bundled standalone) — adds a
+  deterministic `singlePage` mode and a much cheaper page-clearing loop
+  (O(1) per frame vs O(n) over all pages). Used for book view only;
+  one-page view is a ~100-line custom slider (no library risk).
+  Configuration notes (host sizing, destroy() host removal, min-width
+  cleanup, flipPrev corner quirk) are encoded in the mockup and
+  `tools/flip-test` regression harness.
+- **Bookmark ribbon timing:** the ribbon folds back the moment a turn starts
+  (`changeState` ≠ read) and reappears on landing — it never rides the sheet.
+- **Preloading:** target pages render before the turn begins, so no blank
+  page is ever visible mid-flip.
+- **Setting:** Motion: Full (~700 ms curl / 260 ms slide) / Reduced
+  (~200/120 ms) / Off (instant). Defaults to OS reduced-motion.
+- **Rejected:** stock portrait curl (ghost-plane back-flip), vendoring the
+  fork's React wrapper (unmaintainable extraction), shader/canvas curl
+  (GPU cost, zoom complexity).
 
 ---
 

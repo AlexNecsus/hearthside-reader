@@ -36,15 +36,20 @@ If fonts or state look stale after an update, hard-refresh with **Ctrl+Shift+R**
 ### Mockup controls
 
 - **Shelf:** click a book to open the reader; click the lamp to toggle its light
-- **Pages:** the book opens as a two-page spread — grab either page's corner
-  and drag (realistic curl via [StPageFlip](https://github.com/Nodlik/StPageFlip),
-  MIT), or use ‹ › (one sheet = 2 pages), « » (±50), arrow keys (Shift = ±50)
-- **Zoom:** − / + buttons, fit-width, or Ctrl + mouse wheel
+- **Pages:** default is a two-page book spread — grab either page's corner and
+  drag (curl), or use ‹ › (one sheet = 2 pages), « » (±50), arrow keys
+  (Shift = ±50). The **view toggle** next to fit-width switches to **one-page
+  mode**: a single page with a drag-follow slide transition (grab page edges)
+- **Zoom:** − / + buttons, Ctrl + mouse wheel, and **fit width** — click once
+  to fit, click again to restore your previous zoom
+- **Bookmarks:** ribbon button toggles; drawer list jumps to a bookmark with a
+  fast riffle animation (book view) / quick slide (one-page)
 - **Visual tests:** `cd tools/flip-test && npm i && node test.js` writes
-  annotated screenshots of flips/zoom into `tools/flip-test/shots/`
+  annotated screenshots into `tools/flip-test/shots/`
 
-Note: the mockup loads StPageFlip and its pixel font from CDNs — it needs an
-internet connection. The production app will bundle everything locally.
+The flip engine is a vendored MIT-licensed fork of
+[StPageFlip](https://github.com/Nodlik/StPageFlip) (in `mockup/vendor/`) —
+no internet needed for the mockup; only the pixel font loads from a CDN.
 - **Bookmark:** ribbon button toggles; list button opens the bookmark drawer
 - **Highlight:** select text on the page → color popup; click a highlight to remove
 - **Title bar:** theme (dark/light) and motion (full/reduced/off) toggles
