@@ -214,29 +214,28 @@ the token set; warmth comes from lavender/sage counterpoint, not temperature.
 
 ### Page transition
 
-- **Ship:** a realistic **drag-driven page curl** — Apple Books style. Grab a
-  page corner/edge and pull: the page peels and follows the pointer's
-  direction, position and speed; release past a threshold to complete the
-  turn, or it settles back. Buttons/keys auto-play the same flip.
-- **Engine:** [StPageFlip](https://github.com/Nodlik/StPageFlip) (MIT) —
-  purpose-built flip physics (soft page shading, corner grab zones,
-  snap-back), used in the mockup via CDN and bundleable locally in
-  production. Constraint: it needs a **fixed-size host**, so zoom = rebuild
-  the flip view at the new size (fine for button-based zoom; pinch-zoom with
-  live resize needs testing). Single-page portrait mode; landscape spread
-  remains a Phase-2 option.
-- **Production note:** PDFium renders bitmaps, so production pages can be fed
-  to the engine as images, or the same DOM-text-layer approach as the mockup
-  can be reused (bitmaps + positioned text layer inside each page element).
-- **Setting:** Motion: Full (~550 ms flip) / Reduced (~200 ms) / Off
+- **Ship:** a realistic **drag-driven page curl in full-book spread mode** —
+  two pages side by side with a center spine, like an open book. Grab either
+  page's corner and pull: the sheet peels and follows the pointer's
+  direction, position and speed; release past the spine to complete, or it
+  settles back. Both directions stay physically attached to the book —
+  backward flips turn the left page around the spine, which solved the
+  "page appears out of nowhere" problem of single-page mode. Buttons/keys
+  auto-play the same flip (one sheet = 2 pages).
+- **Engine:** [StPageFlip](https://github.com/Nodlik/StPageFlip) (MIT), in
+  its native landscape spread geometry. Hard-won configuration notes:
+  the host must be exactly 2 page-widths wide; `destroy()` removes the host
+  element itself (re-insert on rebuild); portrait mode silently degrades to
+  landscape when the host is too wide; `flipPrev()` requires corner-click
+  enabled. All encoded in the mockup + `tools/flip-test` regression harness.
+- **Production note:** PDFium renders bitmaps — production pages feed the
+  engine as images, or DOM bitmap+text-layer elements like the mockup.
+- **Setting:** Motion: Full (~700 ms flip) / Reduced (~200 ms) / Off
   (instant jumps). Defaults to respecting OS reduced-motion.
-- **Caveats:** page content is re-parented by the library, so overlays
-  (ribbon) live *outside* the flip host; ±50 jumps and bookmark jumps use
-  instant `turnToPage` rather than animating through dozens of pages.
-- **Rejected:** hand-rolled slice curl (two mockup iterations produced
-  seam/ghosting artifacts — retired), shader/canvas curl simulation (GPU
-  cost, zoom complexity; revisit only if StPageFlip proves limiting with
-  real PDF bitmaps).
+- **Rejected:** single-page portrait mode (library bugs + unanchored
+  backward flips), hand-rolled slice curl (seam artifacts), shader/canvas
+  curl (GPU cost, zoom complexity; revisit only if StPageFlip proves
+  limiting with real bitmaps).
 
 ---
 

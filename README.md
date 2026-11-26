@@ -36,10 +36,12 @@ If fonts or state look stale after an update, hard-refresh with **Ctrl+Shift+R**
 ### Mockup controls
 
 - **Shelf:** click a book to open the reader; click the lamp to toggle its light
-- **Pages:** grab a page **corner** and drag (realistic curl, powered by
-  [StPageFlip](https://github.com/Nodlik/StPageFlip), MIT), or use ‹ › (±1 page),
-  « » (±50), arrow keys (Shift = ±50)
+- **Pages:** the book opens as a two-page spread — grab either page's corner
+  and drag (realistic curl via [StPageFlip](https://github.com/Nodlik/StPageFlip),
+  MIT), or use ‹ › (one sheet = 2 pages), « » (±50), arrow keys (Shift = ±50)
 - **Zoom:** − / + buttons, fit-width, or Ctrl + mouse wheel
+- **Visual tests:** `cd tools/flip-test && npm i && node test.js` writes
+  annotated screenshots of flips/zoom into `tools/flip-test/shots/`
 
 Note: the mockup loads StPageFlip and its pixel font from CDNs — it needs an
 internet connection. The production app will bundle everything locally.

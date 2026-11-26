@@ -1,75 +1,53 @@
 const puppeteer = require("puppeteer");
-
 const URL = "file:///C:/Users/Ameen/pdf-exp-enchancer/mockup/index.html";
-const OUT = __dirname + "/shots";
+const OUT = "C:/tmp/flip-test/shots";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 (async () => {
-  const fs = require("fs");
-  fs.mkdirSync(OUT, { recursive: true });
-  const browser = await puppeteer.launch({ headless: "new", args: ["--window-size=1440,1000"] });
+  const browser = await puppeteer.launch({ headless: "new", args: ["--window-size=1500,1000"] });
   const page = await browser.newPage();
-  await page.setViewport({ width: 1440, height: 1000 });
+  await page.setViewport({ width: 1500, height: 1000 });
+  page.on("pageerror", e => console.log("PAGEERROR:", e.message));
   await page.evaluateOnNewDocument(() => localStorage.clear());
   await page.goto(URL, { waitUntil: "networkidle0", timeout: 60000 });
   await sleep(600);
-
-  // open the reader
   await page.click(".book");
-  await sleep(900);
-
+  await sleep(1000);
   const rect = await page.evaluate(() => {
     const r = document.querySelector("#flipbook").getBoundingClientRect();
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   });
-  console.log("flipbook rect:", JSON.stringify(rect));
-
-  const orientation = await page.evaluate(() => {
-    const w = document.querySelector(".stf__wrapper");
-    if (!w) return "NO WRAPPER";
-    const r = w.getBoundingClientRect();
-    return JSON.stringify({ wrapperLeft: r.left, wrapperWidth: r.width });
-  });
-  console.log("wrapper:", orientation);
-
-  await page.screenshot({ path: OUT + "/01-rest.png" });
-
+  console.log("book rect:", JSON.stringify(rect));
+  await page.screenshot({ path: OUT + "/s1-rest.png" });
   const cx = rect.left, cy = rect.top, W = rect.width, H = rect.height;
 
-  // --- drag from TOP-LEFT corner toward right (backward flip) ---
-  await page.mouse.move(cx + 12, cy + 12);
+  // forward flip: drag from bottom-RIGHT corner leftward
+  await page.mouse.move(cx + W - 15, cy + H - 15);
   await page.mouse.down();
-  await page.mouse.move(cx + W * 0.3, cy + H * 0.2, { steps: 8 });
-  await page.screenshot({ path: OUT + "/02-drag-left-mid.png" });
-  await page.mouse.move(cx + W * 0.7, cy + H * 0.4, { steps: 8 });
-  await page.screenshot({ path: OUT + "/03-drag-left-far.png" });
-  await page.mouse.up();
-  await sleep(900);
-  await page.screenshot({ path: OUT + "/04-after-left.png" });
-
-  // --- drag from BOTTOM-RIGHT corner toward left (forward flip) ---
-  await page.mouse.move(cx + W - 12, cy + H - 12);
-  await page.mouse.down();
-  await page.mouse.move(cx + W * 0.6, cy + H * 0.8, { steps: 8 });
-  await page.screenshot({ path: OUT + "/05-drag-right-mid.png" });
-  await page.mouse.move(cx + W * 0.2, cy + H * 0.5, { steps: 8 });
-  await page.screenshot({ path: OUT + "/06-drag-right-far.png" });
-  await page.mouse.move(cx - 60, cy + H * 0.45, { steps: 8 });   // past the spine
+  await page.mouse.move(cx + W * 0.55, cy + H * 0.7, { steps: 8 });
+  await page.screenshot({ path: OUT + "/s2-fwd-mid.png" });
+  await page.mouse.move(cx - 80, cy + H * 0.5, { steps: 8 });
   await page.mouse.up();
   await sleep(1100);
-  await page.screenshot({ path: OUT + "/07-after-right.png" });
+  console.log("after fwd:", await page.evaluate(() => document.querySelector("#pageind").textContent));
+  await page.screenshot({ path: OUT + "/s3-fwd-after.png" });
 
-  // --- arrow key flip (auto-play) ---
+  // backward flip: drag from bottom-LEFT corner rightward
+  await page.mouse.move(cx + 15, cy + H - 15);
+  await page.mouse.down();
+  await page.mouse.move(cx + W * 0.45, cy + H * 0.6, { steps: 8 });
+  await page.screenshot({ path: OUT + "/s4-back-mid.png" });
+  await page.mouse.move(cx + W + 80, cy + H * 0.5, { steps: 8 });
+  await page.mouse.up();
+  await sleep(1100);
+  console.log("after back:", await page.evaluate(() => document.querySelector("#pageind").textContent));
+  await page.screenshot({ path: OUT + "/s5-back-after.png" });
+
+  // arrow flip mid-state
   await page.keyboard.press("ArrowRight");
   await sleep(350);
-  await page.screenshot({ path: OUT + "/08-arrow-mid.png" });
-  await sleep(700);
-  await page.screenshot({ path: OUT + "/09-arrow-end.png" });
-
-  // --- bookmark ribbon overlay ---
-  await page.click("#btn-bookmark");
-  await sleep(500);
-  await page.screenshot({ path: OUT + "/10-ribbon.png" });
+  await page.screenshot({ path: OUT + "/s6-arrow-mid.png" });
+  await sleep(800);
+  await page.screenshot({ path: OUT + "/s7-arrow-end.png" });
 
   await browser.close();
   console.log("DONE");
