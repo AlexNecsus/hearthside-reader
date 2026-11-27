@@ -6,11 +6,15 @@ use engine::EngineState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(EngineState::default())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(EngineState::new().expect("failed to initialize engine"))
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::render_page,
             commands::close_document,
+            commands::set_reading_state,
+            commands::get_setting,
+            commands::set_setting,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hearthside");
