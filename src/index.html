@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hearthside Reader</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <span class="app-mark">HEARTHSIDE</span>
+      <span class="doc-title" id="doc-title">—</span>
+      <button id="theme-toggle" class="btn" title="Toggle theme">◐</button>
+    </header>
+
+    <main class="stage" id="stage">
+      <img id="page-img" alt="Rendered PDF page" draggable="false" hidden />
+      <div class="status" id="status">Loading…</div>
+    </main>
+
+    <footer class="toolbar">
+      <button id="prev" class="btn" title="Previous page (←)">‹</button>
+      <span class="pg-indicator" id="pg-indicator">PG – / –</span>
+      <button id="next" class="btn" title="Next page (→)">›</button>
+    </footer>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

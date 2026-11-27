@@ -1,0 +1,154 @@
+/* Hearthside theme tokens — see docs/research.md §3.
+   Dark: "Rainy Night Study" (default). Light: "Overcast Morning".
+   No gold/amber/sepia anywhere. */
+
+:root,
+[data-theme='dark'] {
+  --room: #1a1d23;
+  --panel: #22262e;
+  --panel-edge: #12141a;
+  --ink: #c9d1d9;
+  --ink-dim: #7d8794;
+  --teal: #5aa3a3;
+  --teal-bright: #7fc4c4;
+  --lavender: #9a8fc9;
+  --sage: #7fa88a;
+  --rose: #b8788f;
+  --paper: #ece9e2;
+  --paper-ink: #26292e;
+}
+
+[data-theme='light'] {
+  --room: #e8eaed;
+  --panel: #f4f5f6;
+  --panel-edge: #c9ccd1;
+  --ink: #2b323a;
+  --ink-dim: #6a737d;
+  --teal: #4c8b8b;
+  --teal-bright: #6ca7a7;
+  --lavender: #837aab;
+  --sage: #6c8f75;
+  --rose: #9c667a;
+  --paper: #fbfaf7;
+  --paper-ink: #26292e;
+}
+
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('assets/fonts/PressStart2P-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--room);
+  color: var(--ink);
+  font: 14px/1.4 'Segoe UI', system-ui, sans-serif;
+  user-select: none;
+}
+
+.titlebar,
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel);
+  border-color: var(--panel-edge);
+  border-style: solid;
+  padding: 0 12px;
+}
+
+.titlebar {
+  height: 40px;
+  border-width: 0 0 1px;
+}
+
+.toolbar {
+  height: 44px;
+  justify-content: center;
+  border-width: 1px 0 0;
+}
+
+.app-mark {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  color: var(--teal);
+  letter-spacing: 1px;
+}
+
+.doc-title {
+  color: var(--ink-dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  position: relative;
+}
+
+#page-img {
+  background: var(--paper);
+  /* hard 1px pixel shadow, not a soft blur */
+  box-shadow:
+    1px 0 0 var(--panel-edge),
+    0 1px 0 var(--panel-edge),
+    2px 2px 0 var(--panel-edge);
+}
+
+.status {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  color: var(--ink-dim);
+  font-size: 12px;
+}
+
+.status:empty {
+  display: none;
+}
+
+.pg-indicator {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  color: var(--ink);
+  min-width: 110px;
+  text-align: center;
+}
+
+.btn {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--panel-edge);
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  color: var(--teal-bright);
+  border-color: var(--teal);
+}
+
+.btn:disabled {
+  color: var(--ink-dim);
+  cursor: default;
+  opacity: 0.5;
+}
