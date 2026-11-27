@@ -10,6 +10,7 @@
     <header class="titlebar">
       <span class="app-mark">HEARTHSIDE</span>
       <span class="doc-title" id="doc-title">—</span>
+      <button id="open-file" class="btn" title="Open a PDF (or drop one anywhere)">Open…</button>
       <button id="theme-toggle" class="btn" title="Toggle theme">◐</button>
     </header>
 
@@ -19,9 +20,16 @@
     </main>
 
     <footer class="toolbar">
-      <button id="prev" class="btn" title="Previous page (←)">‹</button>
+      <button id="prev" class="btn" title="Previous page (← / PgUp / scroll up)">‹</button>
       <span class="pg-indicator" id="pg-indicator">PG – / –</span>
-      <button id="next" class="btn" title="Next page (→)">›</button>
+      <button id="next" class="btn" title="Next page (→ / PgDn / scroll down)">›</button>
+      <span class="sep"></span>
+      <button id="zoom-out" class="btn" title="Zoom out (Ctrl+−)">−</button>
+      <span class="zoom-pct" id="zoom-pct" title="Zoom level">–</span>
+      <button id="zoom-in" class="btn" title="Zoom in (Ctrl+=)">+</button>
+      <span class="sep"></span>
+      <button id="fit-width" class="btn fit" title="Fit page width">FIT W</button>
+      <button id="fit-page" class="btn fit" title="Fit whole page">FIT P</button>
     </footer>
 
     <script type="module" src="main.js"></script>

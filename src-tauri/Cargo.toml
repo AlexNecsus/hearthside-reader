@@ -12,9 +12,19 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+# Keep our own code debuggable in dev builds but compile dependencies (PNG
+# encoding is the hot path) optimized — otherwise a first-page render takes
+# ~300 ms instead of ~30 ms (docs/research.md §7 criterion 1).
+[profile.dev.package."*"]
+opt-level = 2
+
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pdfium-render = { version = "0.8", features = ["sync"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+blake3 = "1"
+dirs = "6"

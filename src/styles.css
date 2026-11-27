@@ -4,6 +4,7 @@
 
 :root,
 [data-theme='dark'] {
+  color-scheme: dark;
   --room: #1a1d23;
   --panel: #22262e;
   --panel-edge: #12141a;
@@ -19,6 +20,7 @@
 }
 
 [data-theme='light'] {
+  color-scheme: light;
   --room: #e8eaed;
   --panel: #f4f5f6;
   --panel-edge: #c9ccd1;
@@ -47,6 +49,7 @@ html,
 body {
   height: 100%;
   margin: 0;
+  overflow: hidden;
 }
 
 body {
@@ -98,10 +101,29 @@ body {
 
 .stage {
   flex: 1;
+  min-height: 0; /* flex children refuse to shrink below content size by default — without this the window scrolls instead of the stage */
   display: grid;
   place-items: center;
-  overflow: hidden;
+  overflow: auto;
   position: relative;
+}
+
+.stage.drag-over::after {
+  content: 'DROP TO OPEN';
+  position: fixed;
+  inset: 52px 12px 56px;
+  border: 2px dashed var(--teal);
+  display: grid;
+  place-items: center;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 12px;
+  color: var(--teal);
+  background: rgb(26 29 35 / 0.85);
+  pointer-events: none;
+}
+
+[data-theme='light'] .stage.drag-over::after {
+  background: rgb(232 234 237 / 0.85);
 }
 
 #page-img {
@@ -111,12 +133,14 @@ body {
     1px 0 0 var(--panel-edge),
     0 1px 0 var(--panel-edge),
     2px 2px 0 var(--panel-edge);
+  margin: auto;
 }
 
 .status {
-  position: absolute;
-  bottom: 12px;
+  position: fixed;
+  bottom: 56px;
   left: 12px;
+  z-index: 1;
   color: var(--ink-dim);
   font-size: 12px;
 }
@@ -125,12 +149,52 @@ body {
   display: none;
 }
 
-.pg-indicator {
+/* Themed, square-edged scrollbars (color-scheme alone is unreliable for
+   classic scrollbars in WebView2). */
+.stage::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.stage::-webkit-scrollbar-track {
+  background: var(--panel);
+}
+
+.stage::-webkit-scrollbar-thumb {
+  background: var(--ink-dim);
+  border: 2px solid var(--panel);
+}
+
+.stage::-webkit-scrollbar-thumb:hover {
+  background: var(--teal);
+}
+
+.stage::-webkit-scrollbar-corner,
+.stage::-webkit-scrollbar-button {
+  display: none;
+}
+
+.pg-indicator,
+.zoom-pct {
   font-family: 'Press Start 2P', monospace;
   font-size: 10px;
   color: var(--ink);
-  min-width: 110px;
   text-align: center;
+}
+
+.pg-indicator {
+  min-width: 110px;
+}
+
+.zoom-pct {
+  min-width: 48px;
+  color: var(--ink-dim);
+}
+
+.sep {
+  width: 1px;
+  height: 20px;
+  background: var(--panel-edge);
 }
 
 .btn {
@@ -142,7 +206,18 @@ body {
   cursor: pointer;
 }
 
+.btn.fit {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 8px 10px;
+}
+
 .btn:hover:not(:disabled) {
+  color: var(--teal-bright);
+  border-color: var(--teal);
+}
+
+.btn.active {
   color: var(--teal-bright);
   border-color: var(--teal);
 }

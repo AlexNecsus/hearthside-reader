@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M0 skeleton (PR #14).
+Last updated: after M1 reading core (PR #15, stacked on #14).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M0 skeleton complete
+## 3. Status: M1 reading core complete
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -41,20 +41,30 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - 5 bug-fix/feature PRs merged through the full issue→branch→PR cycle.
 - **M0 — Tauri + PDFium skeleton** (PR #14): Tauri v2 scaffold, static
   no-bundler frontend, Rust engine module (`src-tauri/src/engine/`) loading
-  PDFium via `pdfium-render` (`sync` feature), IPC commands
-  (`open_document`/`render_page`/`close_document`, raw PNG byte responses),
-  theme tokens for both themes + bundled pixel font, generated 3-page dev
-  book, headless render test (`cargo test`). Gate passed: real PDF page in
-  dev build.
+  PDFium via `pdfium-render` (`sync` feature), IPC commands, theme tokens
+  for both themes + bundled pixel font, generated dev book, headless render
+  test. Gate passed: real PDF page in dev build.
+- **M1 — Reading core**: page-mode navigation (buttons, ←/→/PgUp/PgDn/
+  Home/End/Space, scroll wheel with in-page scroll when zoomed past fit),
+  zoom 25–400% with visible % + FIT W/FIT P + Ctrl+wheel, 5% scale buckets,
+  LRU render cache (256 MB) + ±2 background prefetch, async commands (UI
+  thread never blocks), file open dialog + drag-drop, SQLite sidecar at
+  `%APPDATA%/hearthside/library.db` (content-hash keyed reading state +
+  theme setting, write-through per turn), position/zoom/theme restored on
+  open. Perf: cold open + first render of generated 300-page PDF ≈ 167 ms
+  (budget 500 ms) after `profile.dev.package."*" opt-level = 2`.
+  Gate passed: user-verified incl. real-PDF open and position restore.
 
 ### Next step
-**M1 — Reading core** (branch `feature/m1-reading-core`):
-navigation, page mode, zoom + scale buckets, render thread pool + LRU cache,
-fit-width/page, footer bar, position persistence (SQLite sidecar).
-Gate: MVP criteria 1–3 on a 300-page real-world PDF (see `docs/research.md` §7).
+**M2 — Text layer** (branch `feature/m2-text-layer`):
+extraction pipeline (PDFium text page → char boxes → JSON), selection
+overlay (PDF.js text-layer pattern), misalignment fixes (rotated/multi-
+column), scanned-PDF notice, encrypted-PDF prompt.
+Gate: selection pixel-accurate on a test corpus (multi-column, rotated,
+CJK sample).
 
-Then per roadmap: M2 text layer → M3 highlights/bookmarks
-→ M4 shelf & polish → M5 hardening/release.
+Then per roadmap: M3 highlights/bookmarks → M4 shelf & polish
+→ M5 hardening/release.
 
 ## 4. Locked decisions
 
@@ -84,6 +94,18 @@ Then per roadmap: M2 text layer → M3 highlights/bookmarks
   but untested until M5.
 - **Raw byte IPC:** return `tauri::ipc::Response` from a command and the JS
   side gets bytes directly (`new Blob([bytes])`) — no base64/JSON overhead.
+- **Sync commands run on the main thread.** Heavy work (render, SQLite) must
+  be in `async fn` commands, which run on the async runtime's worker threads.
+- **Debug-profile dependency code is slow.** The `image`/PNG encode path in
+  `opt-level = 0` made first render ~300 ms; `[profile.dev.package."*"]
+  opt-level = 2` keeps our code debuggable while deps stay optimized.
+- **`tauri dev` watches `src-tauri/` only**, and the frontend is embedded
+  into the exe at compile time — frontend changes need a dev-process restart.
+- **Flex column children won't scroll without `min-height: 0`** — without it
+  the stage grew past the window and the *window* scrolled instead (white,
+  unstyleable viewport scrollbar). Also: `color-scheme` alone doesn't
+  reliably theme WebView2 classic scrollbars — use explicit
+  `::-webkit-scrollbar` rules.
 
 **Mockup (StPageFlip)**
 - **StPageFlip config:** host must be exactly N page widths (1 = portrait,
@@ -120,8 +142,10 @@ Then per roadmap: M2 text layer → M3 highlights/bookmarks
 - `docs/research.md` — full research & architecture report (the "why")
 - `docs/PROJECT_STATE.md` — this file (the "where we are")
 - `src/` — app frontend: static HTML/CSS/JS, no bundler (`withGlobalTauri`)
-- `src-tauri/` — Tauri v2 app + Rust core (`src/engine/` PDFium wrapper,
-  `src/commands.rs` IPC, `tests/render.rs` headless render gate)
+- `src-tauri/` — Tauri v2 app + Rust core (`src/engine/` PDFium wrapper +
+  render cache + SQLite store, `src/commands.rs` async IPC)
+- `src-tauri/tests/` — headless gates: `render.rs` (pipeline, persistence,
+  prefetch), `perf.rs` (300-page cold-open budget)
 - `src-tauri/assets/dev-book.pdf` — generated 3-page test document (committed)
 - `src-tauri/pdfium/` — PDFium DLL, gitignored; run `tools/fetch-pdfium.sh`
 - `tools/fetch-pdfium.sh` — fetches pinned bblanchon PDFium release
