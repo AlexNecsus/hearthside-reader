@@ -4,9 +4,9 @@ A cozy pixel-art desktop PDF reader — SumatraPDF's speed and simplicity,
 wrapped in a calm, retro reading-room atmosphere. Rust-centered, local-first,
 no accounts, no tracking.
 
-> Status: **M0 — skeleton** (Tauri v2 + PDFium rendering a real PDF page).
-> See `docs/PROJECT_STATE.md` for where we are and `docs/research.md` for
-> the full plan.
+> Status: **M1 — reading core** (navigation, zoom, render cache, SQLite
+> persistence). See `docs/PROJECT_STATE.md` for where we are and
+> `docs/research.md` for the full plan.
 
 ## What's here
 
@@ -33,14 +33,23 @@ npm install             # one-time: fetches the Tauri CLI
 npm run dev             # builds the Rust core and opens the app
 ```
 
-The M0 skeleton opens the bundled dev book (`src-tauri/assets/dev-book.pdf`)
-and renders pages fit to the window: ‹ › buttons or ←/→ arrow keys to turn
-pages, ◐ to toggle dark/light theme tokens.
+The app opens the bundled dev book (`src-tauri/assets/dev-book.pdf`) on
+launch. Open any real PDF with the **Open…** button or by dropping the file
+onto the window.
 
-Headless render-pipeline check (no window needed):
+- **Pages:** ‹ › buttons, ←/→ / PgUp/PgDn / Home/End / Space, or the scroll
+  wheel. When zoomed in past the window, the wheel scrolls within the page.
+- **Zoom:** − / +, Ctrl + mouse wheel, FIT W (fit width), FIT P (fit page);
+  current zoom % is shown in the footer.
+- **Persistence:** page position, zoom mode, and theme (◐ button) are saved
+  per document (keyed by content hash — renames don't lose state) and
+  restored on reopen.
+
+Headless checks (no window needed):
 
 ```bash
-cd src-tauri && cargo test   # writes target/render-test-page1.png
+cd src-tauri && cargo test   # render pipeline, persistence, cache/prefetch,
+                             # and a 300-page cold-open perf budget probe
 ```
 
 ## Running the mockup
