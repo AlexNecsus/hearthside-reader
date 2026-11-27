@@ -4,15 +4,44 @@ A cozy pixel-art desktop PDF reader — SumatraPDF's speed and simplicity,
 wrapped in a calm, retro reading-room atmosphere. Rust-centered, local-first,
 no accounts, no tracking.
 
-> Status: **design phase** — interactive UI mockup + technical research.
-> No application code yet. See `docs/research.md` for the full plan.
+> Status: **M0 — skeleton** (Tauri v2 + PDFium rendering a real PDF page).
+> See `docs/PROJECT_STATE.md` for where we are and `docs/research.md` for
+> the full plan.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
+| `src/` | App frontend (static HTML/CSS/JS, no bundler) |
+| `src-tauri/` | App backend (Tauri v2 + Rust core; PDFium via `pdfium-render`) |
 | `mockup/index.html` | Self-contained interactive UI mockup (design prototype, throwaway code) |
 | `docs/research.md` | Research & architecture report: stack decisions, feasibility, risks, MVP spec, roadmap |
+| `docs/PROJECT_STATE.md` | Single source of truth for project status |
+| `tools/fetch-pdfium.sh` | Downloads the prebuilt PDFium library into `src-tauri/pdfium/` |
+| `tools/make-dev-book.mjs` | Generates the 3-page test PDF at `src-tauri/assets/dev-book.pdf` |
+| `tools/make-icon.mjs` | Generates `app-icon.png` (run `npx tauri icon app-icon.png` after changing it) |
+| `tools/flip-test/` | Puppeteer visual regression harness for the mockup |
+
+## Running the app (dev)
+
+Prerequisites: [Rust](https://rustup.rs), Node.js, and the WebView2 runtime
+(preinstalled on Windows 10/11). Then, from the repo root:
+
+```bash
+tools/fetch-pdfium.sh   # one-time: downloads the PDFium DLL (BSD-3-Clause)
+npm install             # one-time: fetches the Tauri CLI
+npm run dev             # builds the Rust core and opens the app
+```
+
+The M0 skeleton opens the bundled dev book (`src-tauri/assets/dev-book.pdf`)
+and renders pages fit to the window: ‹ › buttons or ←/→ arrow keys to turn
+pages, ◐ to toggle dark/light theme tokens.
+
+Headless render-pipeline check (no window needed):
+
+```bash
+cd src-tauri && cargo test   # writes target/render-test-page1.png
+```
 
 ## Running the mockup
 
@@ -56,7 +85,9 @@ no internet needed for the mockup; only the pixel font loads from a CDN.
 
 ## Planned stack
 
-Tauri v2 (Rust core) · PDFium via `pdfium-render` · SQLite sidecar storage.
+Tauri v2 (Rust core) · PDFium via `pdfium-render` (prebuilt binaries from
+[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries),
+pinned in `tools/fetch-pdfium.sh`) · SQLite sidecar storage (M1+).
 Rationale and alternatives are in `docs/research.md` §4.
 
 ## Workflow

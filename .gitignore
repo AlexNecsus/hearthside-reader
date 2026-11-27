@@ -8,3 +8,6 @@ Thumbs.db
 
 # flip-test output
 tools/flip-test/shots/
+
+# PDFium prebuilt binary (fetched by tools/fetch-pdfium.sh)
+src-tauri/pdfium/
