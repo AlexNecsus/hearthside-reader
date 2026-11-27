@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M1 reading core (PR pending, stacked on #14).
+Last updated: after M1 reading core (PR #15, stacked on #14).
 
 ---
 
