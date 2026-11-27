@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after mockup completion (PR #12).
+Last updated: after M0 skeleton (PR #14).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: design phase complete
+## 3. Status: M0 skeleton complete
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -39,13 +39,21 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   (full/reduced/off), localStorage persistence.
 - Visual regression harness: `tools/flip-test` (npm i && node test.js).
 - 5 bug-fix/feature PRs merged through the full issue→branch→PR cycle.
+- **M0 — Tauri + PDFium skeleton** (PR #14): Tauri v2 scaffold, static
+  no-bundler frontend, Rust engine module (`src-tauri/src/engine/`) loading
+  PDFium via `pdfium-render` (`sync` feature), IPC commands
+  (`open_document`/`render_page`/`close_document`, raw PNG byte responses),
+  theme tokens for both themes + bundled pixel font, generated 3-page dev
+  book, headless render test (`cargo test`). Gate passed: real PDF page in
+  dev build.
 
 ### Next step
-**M0 — Tauri + PDFium skeleton** (branch `feature/m0-skeleton`):
-Tauri v2 scaffold, load PDFium (bblanchon binary), render a real PDF page
-to screen. Gate: real page visible in a dev build.
+**M1 — Reading core** (branch `feature/m1-reading-core`):
+navigation, page mode, zoom + scale buckets, render thread pool + LRU cache,
+fit-width/page, footer bar, position persistence (SQLite sidecar).
+Gate: MVP criteria 1–3 on a 300-page real-world PDF (see `docs/research.md` §7).
 
-Then per roadmap: M1 reading core → M2 text layer → M3 highlights/bookmarks
+Then per roadmap: M2 text layer → M3 highlights/bookmarks
 → M4 shelf & polish → M5 hardening/release.
 
 ## 4. Locked decisions
@@ -64,6 +72,20 @@ Then per roadmap: M1 reading core → M2 text layer → M3 highlights/bookmarks
 
 ## 5. Hard-won technical knowledge (do not relearn)
 
+**App (Tauri/PDFium)**
+- **`pdfium-render` feature flags:** `thread_safe` only adds the internal
+  library mutex — it is `sync` (which implies `thread_safe`) that marks
+  `Pdfium`/`PdfDocument`/etc. Send + Sync. Tauri managed state requires
+  this; without `sync` you get a wall of E0277.
+- **PDFium DLL is not committed.** `tools/fetch-pdfium.sh` fetches the pinned
+  bblanchon release into the gitignored `src-tauri/pdfium/`. Engine lookup
+  order: `<exe dir>/pdfium/` (release bundle resource) → `src-tauri/pdfium/`
+  (dev). Release bundling is declared in `tauri.conf.json` `bundle.resources`
+  but untested until M5.
+- **Raw byte IPC:** return `tauri::ipc::Response` from a command and the JS
+  side gets bytes directly (`new Blob([bytes])`) — no base64/JSON overhead.
+
+**Mockup (StPageFlip)**
 - **StPageFlip config:** host must be exactly N page widths (1 = portrait,
   2 = landscape); wider host silently degrades portrait → landscape spread.
 - **`destroy()` removes the host element itself** (`this.block.remove()`) —
@@ -94,9 +116,16 @@ Then per roadmap: M1 reading core → M2 text layer → M3 highlights/bookmarks
 
 ## 7. File map
 
-- `README.md` — project intro, mockup run guide, controls, workflow
+- `README.md` — project intro, app dev guide, mockup run guide, controls, workflow
 - `docs/research.md` — full research & architecture report (the "why")
 - `docs/PROJECT_STATE.md` — this file (the "where we are")
+- `src/` — app frontend: static HTML/CSS/JS, no bundler (`withGlobalTauri`)
+- `src-tauri/` — Tauri v2 app + Rust core (`src/engine/` PDFium wrapper,
+  `src/commands.rs` IPC, `tests/render.rs` headless render gate)
+- `src-tauri/assets/dev-book.pdf` — generated 3-page test document (committed)
+- `src-tauri/pdfium/` — PDFium DLL, gitignored; run `tools/fetch-pdfium.sh`
+- `tools/fetch-pdfium.sh` — fetches pinned bblanchon PDFium release
+- `tools/make-dev-book.mjs` / `tools/make-icon.mjs` — asset generators
 - `mockup/index.html` — interactive design mockup (throwaway UI code)
 - `mockup/vendor/page-flip.js` — vendored MIT flip engine fork
 - `tools/flip-test/` — Puppeteer visual regression harness
