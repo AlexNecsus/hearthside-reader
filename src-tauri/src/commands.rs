@@ -1,7 +1,7 @@
 use tauri::ipc::Response;
 use tauri::State;
 
-use crate::engine::{DocInfo, EngineState, TextPageInfo, ZoomMode};
+use crate::engine::{Bookmark, DocInfo, EngineState, Highlight, TextPageInfo, ZoomMode};
 
 // Commands are async so PDFium/SQLite work runs on the async runtime's
 // worker threads — never on the webview's UI thread (MVP criterion 3).
@@ -69,4 +69,64 @@ pub async fn set_setting(
     value: String,
 ) -> Result<(), String> {
     state.set_setting(&key, &value)
+}
+
+// --- Annotations (bookmarks & highlights) ---
+
+/// Toggles a bookmark on `page`. Returns true if added, false if removed.
+#[tauri::command]
+pub async fn toggle_bookmark(
+    state: State<'_, EngineState>,
+    page: u16,
+    color: Option<String>,
+) -> Result<bool, String> {
+    state.toggle_bookmark(page, color)
+}
+
+#[tauri::command]
+pub async fn list_bookmarks(state: State<'_, EngineState>) -> Result<Vec<Bookmark>, String> {
+    state.list_bookmarks()
+}
+
+#[tauri::command]
+pub async fn set_bookmark_color(
+    state: State<'_, EngineState>,
+    page: u16,
+    color: String,
+) -> Result<(), String> {
+    state.set_bookmark_color(page, color)
+}
+
+#[tauri::command]
+pub async fn set_bookmark_label(
+    state: State<'_, EngineState>,
+    page: u16,
+    label: Option<String>,
+) -> Result<(), String> {
+    state.set_bookmark_label(page, label)
+}
+
+/// `quads` are `[x, y, width, height]` in unrotated page points.
+#[tauri::command]
+pub async fn add_highlight(
+    state: State<'_, EngineState>,
+    page: u16,
+    color: String,
+    quads: Vec<[f32; 4]>,
+    text: String,
+) -> Result<i64, String> {
+    state.add_highlight(page, color, quads, text)
+}
+
+#[tauri::command]
+pub async fn remove_highlight(
+    state: State<'_, EngineState>,
+    id: i64,
+) -> Result<(), String> {
+    state.remove_highlight(id)
+}
+
+#[tauri::command]
+pub async fn list_highlights(state: State<'_, EngineState>) -> Result<Vec<Highlight>, String> {
+    state.list_highlights()
 }

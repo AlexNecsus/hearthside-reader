@@ -16,6 +16,13 @@ pub fn run() {
             commands::get_setting,
             commands::set_setting,
             commands::get_text_page,
+            commands::toggle_bookmark,
+            commands::list_bookmarks,
+            commands::set_bookmark_color,
+            commands::set_bookmark_label,
+            commands::add_highlight,
+            commands::remove_highlight,
+            commands::list_highlights,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hearthside");

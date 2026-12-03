@@ -1,0 +1,92 @@
+use hearthside_lib::engine::store::Store;
+use hearthside_lib::engine::EngineState;
+
+fn temp_engine(tag: &str) -> EngineState {
+    let path = std::env::temp_dir().join(format!("hearthside-test-{tag}-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    EngineState::with_store(Store::open_at(path).expect("temp store"))
+}
+
+#[test]
+fn bookmark_toggle_list_and_caption() {
+    let state = temp_engine("bm");
+    state.open(None, None).expect("open dev book");
+
+    assert!(state.list_bookmarks().unwrap().is_empty());
+    assert!(state.toggle_bookmark(0, None).unwrap(), "first toggle adds");
+    let bms = state.list_bookmarks().unwrap();
+    assert_eq!(bms.len(), 1);
+    assert_eq!(bms[0].page, 0);
+    assert_eq!(bms[0].color, "lavender");
+    assert!(
+        bms[0].caption.contains("Hearthside Reader"),
+        "caption auto-extracted from page text: {:?}",
+        bms[0].caption
+    );
+
+    assert!(!state.toggle_bookmark(0, None).unwrap(), "second toggle removes");
+    assert!(state.list_bookmarks().unwrap().is_empty());
+}
+
+#[test]
+fn bookmark_color_and_label_edit() {
+    let state = temp_engine("bm-edit");
+    state.open(None, None).expect("open dev book");
+    state.toggle_bookmark(1, None).unwrap();
+
+    state.set_bookmark_color(1, "sage".into()).unwrap();
+    state.set_bookmark_label(1, Some("read again".into())).unwrap();
+    let bms = state.list_bookmarks().unwrap();
+    assert_eq!(bms[0].color, "sage");
+    assert_eq!(bms[0].label.as_deref(), Some("read again"));
+
+    state.set_bookmark_label(1, None).unwrap();
+    assert_eq!(state.list_bookmarks().unwrap()[0].label, None);
+}
+
+#[test]
+fn highlights_add_list_remove_and_persist() {
+    let state = temp_engine("hl");
+    state.open(None, None).expect("open dev book");
+
+    let quads = vec![[72.0f32, 660.0, 200.0, 14.0], [72.0, 646.0, 180.0, 14.0]];
+    let id = state
+        .add_highlight(0, "rose".into(), quads.clone(), "some text".into())
+        .expect("add highlight");
+
+    let list = state.list_highlights().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, id);
+    assert_eq!(list[0].quads, quads);
+    assert_eq!(list[0].color, "rose");
+
+    // Persists across close/reopen (same content hash → same doc row).
+    state.close();
+    state.open(None, None).expect("reopen");
+    assert_eq!(state.list_highlights().unwrap().len(), 1);
+
+    state.remove_highlight(id).unwrap();
+    assert!(state.list_highlights().unwrap().is_empty());
+}
+
+#[test]
+fn annotations_are_scoped_per_document() {
+    let state = temp_engine("scoped");
+    state.open(None, None).expect("open dev book");
+    state.toggle_bookmark(0, None).unwrap();
+
+    let corpus = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/test-corpus.pdf")
+        .to_string_lossy()
+        .into_owned();
+    state.open(Some(corpus), None).expect("open corpus");
+    assert!(state.list_bookmarks().unwrap().is_empty(), "other doc must not see dev book's bookmarks");
+    assert!(state.list_highlights().unwrap().is_empty());
+}
+
+#[test]
+fn bookmark_operations_without_document_do_not_panic() {
+    let state = temp_engine("nodoc");
+    assert!(state.toggle_bookmark(0, None).is_err());
+    assert!(state.list_bookmarks().is_err());
+}

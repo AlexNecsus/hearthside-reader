@@ -6,6 +6,8 @@ const stage = document.getElementById('stage');
 const pageWrap = document.getElementById('page-wrap');
 const img = document.getElementById('page-img');
 const textHost = document.getElementById('text-layer-host');
+const hlHost = document.getElementById('hl-layer-host');
+const ribbon = document.getElementById('ribbon');
 const statusEl = document.getElementById('status');
 const pgIndicator = document.getElementById('pg-indicator');
 const pgEdit = document.getElementById('pg-edit');
@@ -23,8 +25,17 @@ const fitWidthBtn = document.getElementById('fit-width');
 const fitPageBtn = document.getElementById('fit-page');
 const openBtn = document.getElementById('open-file');
 const themeToggle = document.getElementById('theme-toggle');
+const motionToggle = document.getElementById('motion-toggle');
+const bmToggle = document.getElementById('bm-toggle');
+const drawerToggle = document.getElementById('drawer-toggle');
+const drawer = document.getElementById('drawer');
+const drawerList = document.getElementById('drawer-list');
+const drawerEmpty = document.getElementById('drawer-empty');
 const notice = document.getElementById('scanned-notice');
 const dismissNoticeBtn = document.getElementById('dismiss-notice');
+const selPopup = document.getElementById('sel-popup');
+const hlPopup = document.getElementById('hl-popup');
+const hlRemoveBtn = document.getElementById('hl-remove');
 const pwModal = document.getElementById('password-modal');
 const pwSub = document.getElementById('pw-sub');
 const pwInput = document.getElementById('pw-input');
@@ -39,12 +50,18 @@ let zoomScale = 1.0; // custom-mode CSS scale
 let objectUrl = null;
 let requestId = 0; // stale-response guard: latest request wins
 let textRequestId = 0;
+let currentTextPage = null; // TextPageInfo for the displayed page
 let scannedDismissed = false; // per current document
 let pendingPath = null; // file waiting on the password modal
+let bookmarks = new Map(); // page -> { color, label, caption }
+let highlights = []; // [{ id, page, color, quads, text }]
+let pendingHighlightId = null; // highlight awaiting remove confirmation
+let motionMode = 'full'; // 'full' | 'reduced' | 'off'
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4.0;
 const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
+const BM_COLORS = ['lavender', 'teal', 'sage', 'rose'];
 
 function cssScale() {
   if (zoomMode === 'custom') return clampZoom(zoomScale);
@@ -78,11 +95,41 @@ async function showPage(index) {
     pageWrap.hidden = false;
     statusEl.textContent = '';
     updateChrome();
+    updateRibbon(false);
     persistState();
+    hideSelPopup();
+    hideHlPopup();
     loadTextLayer(pageIndex);
   } catch (err) {
     if (my === requestId) statusEl.textContent = String(err);
   }
+}
+
+// --- Shared layer geometry ---
+// Lines and highlight quads live in unrotated page space; each layer is an
+// unrotated-sized box centered on the (displayed) page and rotated as a
+// whole to match the bitmap. Returns null dims when no text page is loaded.
+function layerFrame() {
+  const tp = currentTextPage;
+  if (!tp) return null;
+  const css = cssScale();
+  const dispW = tp.pageWidth * css;
+  const dispH = tp.pageHeight * css;
+  const swap = tp.rotationDeg === 90 || tp.rotationDeg === 270;
+  const unrotW = (swap ? tp.pageHeight : tp.pageWidth) * css;
+  const unrotH = (swap ? tp.pageWidth : tp.pageHeight) * css;
+  return { css, dispW, dispH, unrotW, unrotH, rot: tp.rotationDeg };
+}
+
+function makeLayer(frame) {
+  const layer = document.createElement('div');
+  layer.style.position = 'absolute';
+  layer.style.width = `${frame.unrotW}px`;
+  layer.style.height = `${frame.unrotH}px`;
+  layer.style.left = `${(frame.dispW - frame.unrotW) / 2}px`;
+  layer.style.top = `${(frame.dispH - frame.unrotH) / 2}px`;
+  if (frame.rot) layer.style.transform = `rotate(${frame.rot}deg)`;
+  return layer;
 }
 
 // --- Text layer (selection overlay) ---
@@ -90,6 +137,8 @@ async function showPage(index) {
 async function loadTextLayer(index) {
   const my = ++textRequestId;
   textHost.innerHTML = '';
+  hlHost.innerHTML = '';
+  currentTextPage = null;
   let tp;
   try {
     tp = await invoke('get_text_page', { index });
@@ -97,29 +146,21 @@ async function loadTextLayer(index) {
     return; // selection is best-effort; rendering already succeeded
   }
   if (my !== textRequestId || !doc) return;
+  currentTextPage = tp;
   buildTextLayer(tp);
+  renderHighlights();
   notice.hidden = tp.charCount !== 0 || scannedDismissed;
 }
 
 function buildTextLayer(tp) {
   textHost.innerHTML = '';
   if (!tp.lines.length) return;
-  const css = cssScale();
-  const dispW = tp.pageWidth * css;
-  const dispH = tp.pageHeight * css;
-  // Lines live in unrotated space; the layer box is unrotated-sized, centered
-  // on the (displayed) page and rotated as a whole to match the bitmap.
-  const swap = tp.rotationDeg === 90 || tp.rotationDeg === 270;
-  const unrotW = swap ? tp.pageHeight : tp.pageWidth;
-  const unrotH = swap ? tp.pageWidth : tp.pageHeight;
+  const frame = layerFrame();
+  if (!frame) return;
+  const { css, unrotH } = frame;
 
-  const layer = document.createElement('div');
+  const layer = makeLayer(frame);
   layer.className = 'text-layer';
-  layer.style.width = `${unrotW * css}px`;
-  layer.style.height = `${unrotH * css}px`;
-  layer.style.left = `${(dispW - unrotW * css) / 2}px`;
-  layer.style.top = `${(dispH - unrotH * css) / 2}px`;
-  if (tp.rotationDeg) layer.style.transform = `rotate(${tp.rotationDeg}deg)`;
 
   const frag = document.createDocumentFragment();
   const spans = [];
@@ -127,7 +168,7 @@ function buildTextLayer(tp) {
     const s = document.createElement('span');
     s.textContent = l.text;
     s.style.left = `${l.x * css}px`;
-    s.style.top = `${(unrotH - l.y - l.height) * css}px`;
+    s.style.top = `${(unrotH / css - l.y - l.height) * css}px`;
     s.style.fontSize = `${l.fontSize * css}px`;
     frag.appendChild(s);
     spans.push([s, l]);
@@ -151,27 +192,289 @@ function buildTextLayer(tp) {
   }
 }
 
-function updateChrome() {
-  pgIndicator.textContent = `PG ${pageIndex + 1} / ${doc.pageCount}`;
-  prevBtn.disabled = pageIndex === 0;
-  nextBtn.disabled = pageIndex === doc.pageCount - 1;
-  zoomPct.textContent = `${Math.round(cssScale() * 100)}%`;
-}
+// --- Highlights ---
 
-// Write-through persistence: a 1-row UPDATE per turn is cheap (no debounce).
-function persistState() {
-  invoke('set_reading_state', { page: pageIndex, zoomMode, zoomScale }).catch(() => {});
-}
-
-function zoomBy(factor) {
-  if (!doc) return;
-  if (zoomMode !== 'custom') {
-    zoomScale = cssScale(); // leave fit mode at the current effective scale
-    zoomMode = 'custom';
+function renderHighlights() {
+  hlHost.innerHTML = '';
+  const frame = layerFrame();
+  if (!frame) return;
+  const { css } = frame;
+  const layer = makeLayer(frame);
+  layer.className = 'hl-layer';
+  for (const h of highlights) {
+    if (h.page !== pageIndex) continue;
+    for (const [x, y, w, hh] of h.quads) {
+      const d = document.createElement('div');
+      d.className = `hl hl-${h.color}`;
+      d.dataset.hlId = h.id;
+      d.style.left = `${x * css}px`;
+      d.style.top = `${y * css}px`;
+      d.style.width = `${w * css}px`;
+      d.style.height = `${hh * css}px`;
+      layer.appendChild(d);
+    }
   }
-  zoomScale = clampZoom(zoomScale * factor);
-  showPage(pageIndex);
+  hlHost.appendChild(layer);
 }
+
+// Selection rects are in screen space; map each corner back through the
+// layer's inverse rotation into unrotated layer space, normalized to page
+// points with a top-left y-down origin (the layer's own space).
+function selectionQuads(range) {
+  const frame = layerFrame();
+  if (!frame) return [];
+  const layerEl = textHost.querySelector('.text-layer');
+  if (!layerEl) return [];
+  const layerRect = layerEl.getBoundingClientRect();
+  const cx = layerRect.left + layerRect.width / 2;
+  const cy = layerRect.top + layerRect.height / 2;
+  const { css, unrotW, unrotH, rot } = frame;
+
+  return [...range.getClientRects()]
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => {
+      const pts = [
+        [r.left, r.top],
+        [r.right, r.top],
+        [r.left, r.bottom],
+        [r.right, r.bottom],
+      ].map(([sx, sy]) => {
+        const dx = sx - cx;
+        const dy = sy - cy;
+        let lx, ly;
+        switch (rot) {
+          case 90: [lx, ly] = [dy, -dx]; break;
+          case 180: [lx, ly] = [-dx, -dy]; break;
+          case 270: [lx, ly] = [-dy, dx]; break;
+          default: [lx, ly] = [dx, dy];
+        }
+        return [unrotW / 2 + lx, unrotH / 2 + ly];
+      });
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      const x0 = Math.min(...xs) / css;
+      const y0 = Math.min(...ys) / css;
+      return [x0, y0, (Math.max(...xs) - Math.min(...xs)) / css, (Math.max(...ys) - Math.min(...ys)) / css];
+    });
+}
+
+function hideSelPopup() {
+  selPopup.hidden = true;
+}
+
+function showSelPopup() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !doc || !currentTextPage) return;
+  const range = sel.getRangeAt(0);
+  if (!textHost.contains(range.commonAncestorContainer)) return;
+  const rects = range.getClientRects();
+  if (!rects.length) return;
+  const last = rects[rects.length - 1];
+  selPopup.hidden = false;
+  const pw = selPopup.offsetWidth;
+  const x = Math.min(Math.max(last.left + last.width / 2 - pw / 2, 8), window.innerWidth - pw - 8);
+  const y = last.top > 90 ? last.top - selPopup.offsetHeight - 8 : last.bottom + 8;
+  selPopup.style.left = `${x}px`;
+  selPopup.style.top = `${y}px`;
+}
+
+document.addEventListener('selectionchange', () => {
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && textHost.contains(sel.anchorNode)) {
+    showSelPopup();
+  } else {
+    hideSelPopup();
+  }
+});
+
+document.addEventListener('mousedown', (e) => {
+  if (!selPopup.contains(e.target)) hideSelPopup();
+  if (!hlPopup.contains(e.target) && !e.target.classList?.contains('hl')) hideHlPopup();
+});
+
+for (const swatch of selPopup.querySelectorAll('.swatch[data-color]')) {
+  swatch.addEventListener('click', async () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !doc) return;
+    const range = sel.getRangeAt(0);
+    const quads = selectionQuads(range);
+    const text = sel.toString().trim();
+    if (!quads.length || !text) return;
+    try {
+      await invoke('add_highlight', {
+        page: pageIndex,
+        color: swatch.dataset.color,
+        quads,
+        text,
+      });
+      highlights = await invoke('list_highlights');
+      renderHighlights();
+    } catch (err) {
+      statusEl.textContent = String(err);
+    }
+    sel.removeAllRanges();
+    hideSelPopup();
+  });
+}
+
+document.getElementById('sel-clear').addEventListener('click', () => {
+  window.getSelection()?.removeAllRanges();
+  hideSelPopup();
+});
+
+function hideHlPopup() {
+  hlPopup.hidden = true;
+  pendingHighlightId = null;
+}
+
+// Click (not drag) on a highlight offers removal.
+hlHost.addEventListener('click', (e) => {
+  const hlEl = e.target.closest('.hl');
+  if (!hlEl) return;
+  pendingHighlightId = Number(hlEl.dataset.hlId);
+  const r = hlEl.getBoundingClientRect();
+  hlPopup.hidden = false;
+  hlPopup.style.left = `${Math.min(r.left, window.innerWidth - 140)}px`;
+  hlPopup.style.top = `${r.bottom + 6}px`;
+});
+
+hlRemoveBtn.addEventListener('click', async () => {
+  if (pendingHighlightId == null) return;
+  try {
+    await invoke('remove_highlight', { id: pendingHighlightId });
+    highlights = await invoke('list_highlights');
+    renderHighlights();
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+  hideHlPopup();
+});
+
+// --- Ribbon bookmark ---
+
+function updateRibbon(animate) {
+  const bm = bookmarks.get(pageIndex);
+  const wasVisible = !ribbon.hidden;
+  if (bm) {
+    ribbon.dataset.color = bm.color;
+    ribbon.hidden = false;
+    if (animate && !wasVisible) {
+      ribbon.classList.remove('place');
+      void ribbon.offsetWidth; // restart animation
+      ribbon.classList.add('place');
+    }
+  } else if (wasVisible) {
+    if (animate && motionMode !== 'off') {
+      ribbon.classList.add('remove');
+      setTimeout(() => {
+        ribbon.classList.remove('remove');
+        if (!bookmarks.has(pageIndex)) ribbon.hidden = true;
+      }, motionMode === 'reduced' ? 70 : 130);
+    } else {
+      ribbon.hidden = true;
+    }
+  }
+  bmToggle.classList.toggle('bookmarked', Boolean(bm));
+}
+
+bmToggle.addEventListener('click', async () => {
+  if (!doc) return;
+  try {
+    await invoke('toggle_bookmark', { page: pageIndex });
+    await refreshBookmarks();
+    updateRibbon(true);
+    renderDrawer();
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+});
+
+async function refreshBookmarks() {
+  if (!doc) return;
+  const list = await invoke('list_bookmarks');
+  bookmarks = new Map(list.map((b) => [b.page, b]));
+}
+
+// --- Bookmark drawer ---
+
+function renderDrawer() {
+  drawerList.innerHTML = '';
+  const list = [...bookmarks.values()].sort((a, b) => a.page - b.page);
+  drawerEmpty.hidden = list.length > 0;
+  for (const bm of list) {
+    const entry = document.createElement('div');
+    entry.className = 'bm-entry';
+
+    const chip = document.createElement('button');
+    chip.className = 'bm-chip';
+    chip.title = 'Cycle color';
+    chip.innerHTML =
+      '<svg viewBox="0 0 12 20" shape-rendering="crispEdges"><path d="M0 0h12v20l-6-5-6 5z"/></svg>';
+    chip.style.color = `var(--${bm.color})`;
+    chip.querySelector('path').style.fill = 'currentColor';
+    chip.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const next = BM_COLORS[(BM_COLORS.indexOf(bm.color) + 1) % BM_COLORS.length];
+      await invoke('set_bookmark_color', { page: bm.page, color: next });
+      await refreshBookmarks();
+      updateRibbon(false);
+      renderDrawer();
+    });
+
+    const pg = document.createElement('span');
+    pg.className = 'bm-pg';
+    pg.textContent = `PG ${bm.page + 1}`;
+
+    const cap = document.createElement('span');
+    cap.className = 'bm-cap' + (bm.label ? ' has-label' : '');
+    cap.textContent = bm.label || bm.caption || '—';
+    cap.title = 'Double-click to edit label';
+    cap.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      const input = document.createElement('input');
+      input.className = 'bm-label-input';
+      input.value = bm.label || '';
+      input.placeholder = 'Label…';
+      cap.replaceWith(input);
+      input.focus();
+      input.select();
+      const commit = async () => {
+        const label = input.value.trim();
+        await invoke('set_bookmark_label', { page: bm.page, label: label || null });
+        await refreshBookmarks();
+        renderDrawer();
+      };
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') commit();
+        if (ev.key === 'Escape') renderDrawer();
+        ev.stopPropagation();
+      });
+      input.addEventListener('blur', commit);
+    });
+
+    const del = document.createElement('button');
+    del.className = 'bm-del';
+    del.title = 'Remove bookmark';
+    del.textContent = '×';
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await invoke('toggle_bookmark', { page: bm.page });
+      await refreshBookmarks();
+      updateRibbon(false);
+      renderDrawer();
+    });
+
+    entry.addEventListener('click', () => showPage(bm.page));
+
+    entry.append(chip, pg, cap, del);
+    drawerList.appendChild(entry);
+  }
+}
+
+drawerToggle.addEventListener('click', () => {
+  drawer.hidden = !drawer.hidden;
+  if (!drawer.hidden) renderDrawer();
+});
 
 // --- Opening documents (incl. encrypted) ---
 
@@ -224,6 +527,17 @@ async function applyDoc() {
     .then((v) => v === '1')
     .catch(() => false);
   notice.hidden = true;
+  drawer.hidden = true;
+  ribbon.hidden = true;
+  bookmarks = new Map();
+  highlights = [];
+  refreshBookmarks().catch(() => {});
+  invoke('list_highlights')
+    .then((list) => {
+      highlights = list;
+      renderHighlights();
+    })
+    .catch(() => {});
   showPage(s ? s.lastPage : 0);
 }
 
@@ -323,6 +637,7 @@ zoomInput.addEventListener('keydown', (e) => {
   e.stopPropagation();
 });
 zoomInput.addEventListener('blur', commitZoomInput);
+
 zoomOutBtn.addEventListener('click', () => zoomBy(1 / 1.25));
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
 fitWidthBtn.addEventListener('click', () => {
@@ -334,8 +649,31 @@ fitPageBtn.addEventListener('click', () => {
   showPage(pageIndex);
 });
 
+function zoomBy(factor) {
+  if (!doc) return;
+  if (zoomMode !== 'custom') {
+    zoomScale = cssScale(); // leave fit mode at the current effective scale
+    zoomMode = 'custom';
+  }
+  zoomScale = clampZoom(zoomScale * factor);
+  showPage(pageIndex);
+}
+
+function updateChrome() {
+  pgIndicator.textContent = `PG ${pageIndex + 1} / ${doc.pageCount}`;
+  prevBtn.disabled = pageIndex === 0;
+  nextBtn.disabled = pageIndex === doc.pageCount - 1;
+  zoomPct.textContent = `${Math.round(cssScale() * 100)}%`;
+}
+
+// Write-through persistence: a 1-row UPDATE per turn is cheap (no debounce).
+function persistState() {
+  invoke('set_reading_state', { page: pageIndex, zoomMode, zoomScale }).catch(() => {});
+}
+
 window.addEventListener('keydown', (e) => {
   if (!doc || !pwModal.hidden) return;
+  if (e.target instanceof HTMLInputElement) return; // typing in an input
   switch (e.key) {
     case 'ArrowLeft':
     case 'PageUp':
@@ -365,6 +703,9 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         zoomBy(1 / 1.25);
       }
+      break;
+    case 'Escape':
+      if (!drawer.hidden) drawer.hidden = true;
       break;
   }
 });
@@ -411,15 +752,32 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
+// --- Titlebar settings ---
+
 themeToggle.addEventListener('click', () => {
   const root = document.documentElement;
   root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
   invoke('set_setting', { key: 'theme', value: root.dataset.theme }).catch(() => {});
 });
 
+const MOTION_MODES = ['full', 'reduced', 'off'];
+const MOTION_LABELS = { full: 'FULL', reduced: 'RED', off: 'OFF' };
+motionToggle.addEventListener('click', () => {
+  motionMode = MOTION_MODES[(MOTION_MODES.indexOf(motionMode) + 1) % MOTION_MODES.length];
+  document.documentElement.dataset.motion = motionMode;
+  motionToggle.textContent = MOTION_LABELS[motionMode];
+  invoke('set_setting', { key: 'motion', value: motionMode }).catch(() => {});
+});
+
 async function boot() {
   const theme = await invoke('get_setting', { key: 'theme' }).catch(() => null);
   if (theme) document.documentElement.dataset.theme = theme;
+  const motion = await invoke('get_setting', { key: 'motion' }).catch(() => null);
+  motionMode =
+    motion ||
+    (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full');
+  document.documentElement.dataset.motion = motionMode;
+  motionToggle.textContent = MOTION_LABELS[motionMode];
   try {
     doc = await invoke('open_document', { path: null, password: null });
     applyDoc();

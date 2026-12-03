@@ -12,7 +12,7 @@ use image::ImageFormat;
 use pdfium_render::prelude::*;
 use serde::Serialize;
 
-pub use store::{ReadingState, Store, ZoomMode};
+pub use store::{Bookmark, Highlight, ReadingState, Store, ZoomMode};
 pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
@@ -322,6 +322,82 @@ impl EngineState {
             .map_err(|_| "engine state poisoned".to_string())?;
         let doc = guard.as_ref().ok_or("no document open")?;
         text::extract_text_page(&doc.document, index)
+    }
+
+    fn current_doc_id(&self) -> Result<String, String> {
+        self.doc
+            .lock()
+            .map_err(|_| "engine state poisoned".to_string())?
+            .as_ref()
+            .map(|d| d.id.clone())
+            .ok_or_else(|| "no document open".to_string())
+    }
+
+    /// Auto-caption for a bookmark: first text line of the page.
+    fn page_caption(&self, page: u16) -> String {
+        self.get_text_page(page)
+            .ok()
+            .and_then(|tp| {
+                tp.lines
+                    .iter()
+                    .map(|l| l.text.trim())
+                    .find(|t| !t.is_empty())
+                    .map(|t| t.chars().take(80).collect::<String>())
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns true if the bookmark was added, false if removed.
+    pub fn toggle_bookmark(&self, page: u16, color: Option<String>) -> Result<bool, String> {
+        let id = self.current_doc_id()?;
+        let exists = self
+            .store
+            .list_bookmarks(&id)?
+            .iter()
+            .any(|b| b.page == page);
+        let color = color.unwrap_or_else(|| "lavender".to_string());
+        let caption = if exists {
+            String::new()
+        } else {
+            self.page_caption(page)
+        };
+        self.store.toggle_bookmark(&id, page, &color, &caption)
+    }
+
+    pub fn list_bookmarks(&self) -> Result<Vec<Bookmark>, String> {
+        let id = self.current_doc_id()?;
+        self.store.list_bookmarks(&id)
+    }
+
+    pub fn set_bookmark_color(&self, page: u16, color: String) -> Result<(), String> {
+        let id = self.current_doc_id()?;
+        self.store.set_bookmark_color(&id, page, &color)
+    }
+
+    pub fn set_bookmark_label(&self, page: u16, label: Option<String>) -> Result<(), String> {
+        let id = self.current_doc_id()?;
+        self.store.set_bookmark_label(&id, page, label.as_deref())
+    }
+
+    pub fn add_highlight(
+        &self,
+        page: u16,
+        color: String,
+        quads: Vec<[f32; 4]>,
+        text: String,
+    ) -> Result<i64, String> {
+        let id = self.current_doc_id()?;
+        self.store.add_highlight(&id, page, &color, &quads, &text)
+    }
+
+    pub fn remove_highlight(&self, highlight_id: i64) -> Result<(), String> {
+        let id = self.current_doc_id()?;
+        self.store.remove_highlight(&id, highlight_id)
+    }
+
+    pub fn list_highlights(&self) -> Result<Vec<Highlight>, String> {
+        let id = self.current_doc_id()?;
+        self.store.list_highlights(&id)
     }
 
     pub fn close(&self) {
