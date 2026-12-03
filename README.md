@@ -39,16 +39,24 @@ onto the window.
 
 - **Pages:** ‹ › buttons, ←/→ / PgUp/PgDn / Home/End / Space, or the scroll
   wheel. When zoomed in past the window, the wheel scrolls within the page.
-- **Zoom:** − / +, Ctrl + mouse wheel, FIT W (fit width), FIT P (fit page);
-  current zoom % is shown in the footer.
+- **Zoom:** − / +, Ctrl + mouse wheel, fit-width / fit-page icons, or click
+  the % readout to type an exact level. Click the page indicator to type a
+  page number.
 - **Text:** drag-select or double-click to select, Ctrl+C to copy (invisible
   text layer over the rendered page).
+- **Highlights:** select text → color popup (teal/sage/rose); click a
+  highlight to remove it.
+- **Bookmarks:** ribbon button toggles the current page (animated drop,
+  honors the motion setting); list button opens the drawer — jump, remove,
+  cycle colors, double-click to edit a label.
+- **Motion:** title-bar button cycles FULL / RED / OFF (defaults to the OS
+  reduced-motion preference).
 - **Scanned pages** (no text layer) get a one-line notice; dismissal is
   remembered per document.
 - **Encrypted PDFs** prompt for the password on open.
-- **Persistence:** page position, zoom mode, and theme (◐ button) are saved
-  per document (keyed by content hash — renames don't lose state) and
-  restored on reopen.
+- **Persistence:** page position, zoom mode, theme, motion, bookmarks, and
+  highlights are saved per document (keyed by content hash — renames don't
+  lose state) and restored on reopen.
 
 Test fixtures in `src-tauri/assets/` (drop onto the window): `dev-book.pdf`
 (boot default), `test-corpus.pdf` (two-column / rotated / CJK / scanned

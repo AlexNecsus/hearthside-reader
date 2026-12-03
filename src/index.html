@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-motion="full">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,6 +10,7 @@
     <header class="titlebar">
       <span class="app-mark">HEARTHSIDE</span>
       <span class="doc-title" id="doc-title">—</span>
+      <button id="motion-toggle" class="btn motion" title="Motion: full / reduced / off">FULL</button>
       <button id="open-file" class="btn" title="Open a PDF (or drop one anywhere)">Open…</button>
       <button id="theme-toggle" class="btn" title="Toggle theme">◐</button>
     </header>
@@ -17,13 +18,23 @@
     <main class="stage" id="stage">
       <div class="page-wrap" id="page-wrap" hidden>
         <img id="page-img" alt="Rendered PDF page" draggable="false" />
+        <div id="hl-layer-host"></div>
         <div id="text-layer-host"></div>
+        <svg id="ribbon" class="ribbon" viewBox="0 0 12 28" hidden>
+          <path d="M0 0h12v28l-6-6-6 6z" />
+        </svg>
       </div>
       <div class="notice" id="scanned-notice" hidden>
         <span>Scanned document — text selection unavailable</span>
         <button class="btn" id="dismiss-notice" title="Don't show for this document">×</button>
       </div>
       <div class="status" id="status">Loading…</div>
+
+      <aside class="drawer" id="drawer" hidden>
+        <div class="drawer-title">BOOKMARKS</div>
+        <div class="drawer-list" id="drawer-list"></div>
+        <div class="drawer-empty" id="drawer-empty">No bookmarks yet.<br />Use the ribbon button on a page you love.</div>
+      </aside>
     </main>
 
     <footer class="toolbar">
@@ -50,7 +61,25 @@
       <button id="fit-page" class="btn icon" title="Fit whole page">
         <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M1 1h6v2H3v4H1zM15 15H9v-2h4V9h2zM4 4h2v2H4zM7 7h2v2H7zM10 10h2v2h-2z"/></svg>
       </button>
+      <span class="sep"></span>
+      <button id="bm-toggle" class="btn icon" title="Bookmark this page">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path class="bm-outline" d="M4 1h8v13l-4-3-4 3zM5 2h6v9.6l-3-2.2-3 2.2z" fill-rule="evenodd"/><path class="bm-solid" d="M4 1h8v13l-4-3-4 3z"/></svg>
+      </button>
+      <button id="drawer-toggle" class="btn icon" title="Bookmark list">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 1h5v13l-3-2-2 2z" fill="var(--lavender)"/><path d="M9 4h6v2H9zM9 8h6v2H9zM9 12h6v2H9z" fill="currentColor"/></svg>
+      </button>
     </footer>
+
+    <div class="sel-popup" id="sel-popup" hidden>
+      <button class="swatch swatch-teal" data-color="teal" title="Highlight teal"></button>
+      <button class="swatch swatch-sage" data-color="sage" title="Highlight sage"></button>
+      <button class="swatch swatch-rose" data-color="rose" title="Highlight rose"></button>
+      <button class="swatch swatch-clear" id="sel-clear" title="Dismiss">×</button>
+    </div>
+
+    <div class="hl-popup" id="hl-popup" hidden>
+      <button id="hl-remove" class="btn">Remove highlight</button>
+    </div>
 
     <div class="modal-host" id="password-modal" hidden>
       <div class="modal-card">

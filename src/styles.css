@@ -146,10 +146,239 @@ body {
   margin: auto;
 }
 
+#hl-layer-host,
 #text-layer-host {
   position: absolute;
   inset: 0;
   overflow: hidden;
+}
+
+#hl-layer-host {
+  z-index: 3;
+}
+
+#text-layer-host {
+  z-index: 2;
+}
+
+.hl-layer {
+  position: absolute;
+  pointer-events: none; /* clicks pass through the layer... */
+}
+
+.hl {
+  position: absolute;
+  pointer-events: auto; /* ...but land on the highlights themselves */
+  cursor: pointer;
+}
+
+.hl-teal { background: rgb(90 163 163 / 0.35); }
+.hl-sage { background: rgb(127 168 138 / 0.35); }
+.hl-rose { background: rgb(184 120 143 / 0.35); }
+
+/* Ribbon bookmark draped over the top-right page edge */
+.ribbon {
+  position: absolute;
+  top: -4px;
+  right: 24px;
+  width: 12px;
+  height: 28px;
+  z-index: 4;
+  filter: drop-shadow(1px 1px 0 var(--panel-edge));
+  pointer-events: none;
+}
+
+.ribbon path {
+  fill: var(--lavender);
+}
+
+.ribbon[data-color='teal'] path { fill: var(--teal); }
+.ribbon[data-color='sage'] path { fill: var(--sage); }
+.ribbon[data-color='rose'] path { fill: var(--rose); }
+
+/* 3-step settle (drop → overshoot → settle); instant with motion off */
+@keyframes ribbon-place {
+  0% { transform: translateY(-8px); }
+  60% { transform: translateY(2px); }
+  100% { transform: translateY(0); }
+}
+
+.ribbon.place {
+  animation: ribbon-place 160ms steps(3, end);
+}
+
+@keyframes ribbon-remove {
+  to { transform: translateY(-110%); }
+}
+
+.ribbon.remove {
+  animation: ribbon-remove 120ms steps(2, end) forwards;
+}
+
+[data-motion='reduced'] .ribbon.place { animation-duration: 80ms; }
+[data-motion='reduced'] .ribbon.remove { animation-duration: 60ms; }
+[data-motion='off'] .ribbon.place,
+[data-motion='off'] .ribbon.remove { animation: none; }
+
+/* Bookmark toggle icon states */
+.bm-solid { display: none; }
+#bm-toggle.bookmarked .bm-solid { display: block; }
+#bm-toggle.bookmarked .bm-outline { display: none; }
+#bm-toggle.bookmarked { color: var(--lavender); }
+
+/* Bookmark drawer */
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 264px;
+  background: var(--panel);
+  border-left: 1px solid var(--panel-edge);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  color: var(--lavender);
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid var(--panel-edge);
+}
+
+.drawer-list {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.drawer-empty {
+  padding: 16px 12px;
+  color: var(--ink-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.bm-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--panel-edge);
+  cursor: pointer;
+}
+
+.bm-entry:hover {
+  background: var(--room);
+}
+
+.bm-chip {
+  width: 12px;
+  height: 20px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  background: none;
+  flex-shrink: 0;
+}
+
+.bm-pg {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  color: var(--teal);
+  flex-shrink: 0;
+}
+
+.bm-cap {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bm-cap.has-label {
+  color: var(--ink);
+}
+
+.bm-label-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--room);
+  color: var(--ink);
+  border: 1px solid var(--teal);
+  font-size: 12px;
+  padding: 2px 6px;
+  outline: none;
+}
+
+.bm-del {
+  background: none;
+  border: none;
+  color: var(--ink-dim);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.bm-del:hover {
+  color: var(--rose);
+}
+
+/* Selection popup */
+.sel-popup {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 2px 2px 0 var(--panel-edge);
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--panel-edge);
+  padding: 0;
+  cursor: pointer;
+}
+
+.swatch:hover {
+  outline: 1px solid var(--teal-bright);
+}
+
+.swatch-teal { background: var(--teal); }
+.swatch-sage { background: var(--sage); }
+.swatch-rose { background: var(--rose); }
+
+.swatch-clear {
+  background: var(--panel);
+  color: var(--ink-dim);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.hl-popup {
+  position: fixed;
+  z-index: 6;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 2px 2px 0 var(--panel-edge);
+}
+
+/* Motion cycle button */
+.btn.motion {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 8px 8px;
+  color: var(--ink-dim);
 }
 
 .text-layer {

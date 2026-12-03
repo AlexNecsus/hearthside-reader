@@ -44,6 +44,28 @@ pub struct ReadingState {
     pub zoom_scale: f32,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub page: u16,
+    pub color: String,
+    pub label: Option<String>,
+    pub caption: String,
+}
+
+/// A persisted highlight: quads are `[x, y, width, height]` in unrotated page
+/// points (Okular's lesson — geometry survives zoom, window reflow, and even
+/// engine swaps).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    pub id: i64,
+    pub page: u16,
+    pub color: String,
+    pub quads: Vec<[f32; 4]>,
+    pub text: String,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -61,7 +83,27 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-);";
+);
+CREATE TABLE IF NOT EXISTS bookmarks (
+  doc_id TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  color TEXT NOT NULL DEFAULT 'lavender',
+  label TEXT,
+  caption TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (doc_id, page)
+);
+CREATE TABLE IF NOT EXISTS highlights (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  color TEXT NOT NULL,
+  quads TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_highlights_doc ON highlights(doc_id);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks(doc_id);";
 
 impl Store {
     /// Opens (creating if needed) the app database at
@@ -153,6 +195,146 @@ impl Store {
             )
             .map_err(|e| format!("save setting: {e}"))?;
         Ok(())
+    }
+
+    /// Returns true if the bookmark was added, false if it was removed.
+    pub fn toggle_bookmark(
+        &self,
+        doc_id: &str,
+        page: u16,
+        color: &str,
+        caption: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM bookmarks WHERE doc_id = ?1 AND page = ?2",
+                params![doc_id, page],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if exists {
+            conn.execute(
+                "DELETE FROM bookmarks WHERE doc_id = ?1 AND page = ?2",
+                params![doc_id, page],
+            )
+            .map_err(|e| format!("remove bookmark: {e}"))?;
+            Ok(false)
+        } else {
+            conn.execute(
+                "INSERT INTO bookmarks (doc_id, page, color, caption, created_at)
+                 VALUES (?1, ?2, ?3, ?4, unixepoch())",
+                params![doc_id, page, color, caption],
+            )
+            .map_err(|e| format!("add bookmark: {e}"))?;
+            Ok(true)
+        }
+    }
+
+    pub fn list_bookmarks(&self, doc_id: &str) -> Result<Vec<Bookmark>, String> {
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT page, color, label, caption FROM bookmarks
+                 WHERE doc_id = ?1 ORDER BY page",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![doc_id], |row| {
+                Ok(Bookmark {
+                    page: row.get(0)?,
+                    color: row.get(1)?,
+                    label: row.get(2)?,
+                    caption: row.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("list bookmarks: {e}"))
+    }
+
+    pub fn set_bookmark_color(&self, doc_id: &str, page: u16, color: &str) -> Result<(), String> {
+        self.conn
+            .lock()
+            .map_err(|_| "store poisoned")?
+            .execute(
+                "UPDATE bookmarks SET color = ?3 WHERE doc_id = ?1 AND page = ?2",
+                params![doc_id, page, color],
+            )
+            .map_err(|e| format!("bookmark color: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_bookmark_label(
+        &self,
+        doc_id: &str,
+        page: u16,
+        label: Option<&str>,
+    ) -> Result<(), String> {
+        self.conn
+            .lock()
+            .map_err(|_| "store poisoned")?
+            .execute(
+                "UPDATE bookmarks SET label = ?3 WHERE doc_id = ?1 AND page = ?2",
+                params![doc_id, page, label],
+            )
+            .map_err(|e| format!("bookmark label: {e}"))?;
+        Ok(())
+    }
+
+    pub fn add_highlight(
+        &self,
+        doc_id: &str,
+        page: u16,
+        color: &str,
+        quads: &[[f32; 4]],
+        text: &str,
+    ) -> Result<i64, String> {
+        let quads_json = serde_json::to_string(quads).map_err(|e| e.to_string())?;
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        conn.execute(
+            "INSERT INTO highlights (doc_id, page, color, quads, text, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
+            params![doc_id, page, color, quads_json, text],
+        )
+        .map_err(|e| format!("add highlight: {e}"))?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn remove_highlight(&self, doc_id: &str, id: i64) -> Result<(), String> {
+        self.conn
+            .lock()
+            .map_err(|_| "store poisoned")?
+            .execute(
+                "DELETE FROM highlights WHERE doc_id = ?1 AND id = ?2",
+                params![doc_id, id],
+            )
+            .map_err(|e| format!("remove highlight: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_highlights(&self, doc_id: &str) -> Result<Vec<Highlight>, String> {
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, page, color, quads, text FROM highlights
+                 WHERE doc_id = ?1 ORDER BY page, id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![doc_id], |row| {
+                let quads_json: String = row.get(3)?;
+                Ok(Highlight {
+                    id: row.get(0)?,
+                    page: row.get(1)?,
+                    color: row.get(2)?,
+                    quads: serde_json::from_str(&quads_json).unwrap_or_default(),
+                    text: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("list highlights: {e}"))
     }
 }
 

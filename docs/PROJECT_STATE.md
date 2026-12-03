@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M2 text layer (PR #17).
+Last updated: after M3 highlights & bookmarks (PR #19).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M2 text layer complete
+## 3. Status: M3 highlights & bookmarks complete
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -62,14 +62,24 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   Encrypted-PDF password prompt (markers `password-required`/`password-wrong`;
   RC4-encrypted fixture via `tools/make-locked-book.mjs`). Gate passed:
   user-verified selection, corpus pages, unlock flow end-to-end.
+- **M3 — Highlights & bookmarks** (PR #19): selection popup (teal/sage/rose)
+  committing highlights as `[x,y,w,h]` quads in unrotated page points
+  (screen rects mapped back through the layer's inverse rotation); highlight
+  layer above the text layer with pointer-events only on the quads, click →
+  remove chip. Ribbon bookmark toggle with 3-step settle animation honoring
+  the new motion setting (FULL/RED/OFF, persisted, OS default), bookmark
+  drawer (jump, remove, color cycle, label edit, auto-caption from page
+  text). Highlight prev/next navigation deliberately deferred. Gate passed:
+  user-verified.
 
 ### Next step
-**M3 — Highlights & bookmarks** (branch `feature/m3-highlights-bookmarks`):
-selection popup (3 colors), highlight persistence (quad geometry), ribbon
-bookmark toggle + drawer, motion settings honored. Preceded by a small
-page-number-input PR (user request). Gate: MVP criteria 4–5.
+**M4 — Shelf & polish** (branch `feature/m4-shelf-polish`):
+bookshelf view (spines + progress strips from the documents table, replaces
+auto-opening the dev book), rainy window scene honoring the motion setting,
+settings screen, design review against `docs/research.md` §3.
+Gate: all MVP criteria incl. 6 (zero network).
 
-Then per roadmap: M4 shelf & polish → M5 hardening/release.
+Then per roadmap: M5 hardening/release.
 
 ## 4. Locked decisions
 
@@ -175,7 +185,8 @@ Then per roadmap: M4 shelf & polish → M5 hardening/release.
   render cache + SQLite store + text extraction, `src/commands.rs` async IPC)
 - `src-tauri/tests/` — headless gates: `render.rs` (pipeline, persistence,
   prefetch), `perf.rs` (300-page cold-open budget), `text.rs` (extraction,
-  column grouping, rotation, CJK, scanned detection, password flow)
+  column grouping, rotation, CJK, scanned detection, password flow),
+  `annotate.rs` (bookmarks/highlights CRUD, captions, per-doc scoping)
 - `src-tauri/assets/` — committed fixtures: `dev-book.pdf` (3 pages, boot
   default), `test-corpus.pdf` (columns/rotated/CJK/scanned),
   `locked-book.pdf` (RC4-encrypted, password "hearthside")
