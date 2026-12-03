@@ -15,14 +15,21 @@
     </header>
 
     <main class="stage" id="stage">
-      <img id="page-img" alt="Rendered PDF page" draggable="false" hidden />
+      <div class="page-wrap" id="page-wrap" hidden>
+        <img id="page-img" alt="Rendered PDF page" draggable="false" />
+        <div id="text-layer-host"></div>
+      </div>
+      <div class="notice" id="scanned-notice" hidden>
+        <span>Scanned document — text selection unavailable</span>
+        <button class="btn" id="dismiss-notice" title="Don't show for this document">×</button>
+      </div>
       <div class="status" id="status">Loading…</div>
     </main>
 
     <footer class="toolbar">
-      <button id="prev" class="btn" title="Previous page (← / PgUp / scroll up)">‹</button>
+      <button id="prev" class="btn" title="Previous page (← / PgUp)">‹</button>
       <span class="pg-indicator" id="pg-indicator">PG – / –</span>
-      <button id="next" class="btn" title="Next page (→ / PgDn / scroll down)">›</button>
+      <button id="next" class="btn" title="Next page (→ / PgDn)">›</button>
       <span class="sep"></span>
       <button id="zoom-out" class="btn" title="Zoom out (Ctrl+−)">−</button>
       <span class="zoom-pct" id="zoom-pct" title="Zoom level">–</span>
@@ -31,6 +38,18 @@
       <button id="fit-width" class="btn fit" title="Fit page width">FIT W</button>
       <button id="fit-page" class="btn fit" title="Fit whole page">FIT P</button>
     </footer>
+
+    <div class="modal-host" id="password-modal" hidden>
+      <div class="modal-card">
+        <div class="modal-title">LOCKED DOCUMENT</div>
+        <div class="modal-sub" id="pw-sub">Enter the password to open this PDF.</div>
+        <input id="pw-input" type="password" autocomplete="off" />
+        <div class="modal-actions">
+          <button id="pw-cancel" class="btn">Cancel</button>
+          <button id="pw-ok" class="btn">Unlock</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="main.js"></script>
   </body>

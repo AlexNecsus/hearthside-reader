@@ -15,6 +15,7 @@ pub fn run() {
             commands::set_reading_state,
             commands::get_setting,
             commands::set_setting,
+            commands::get_text_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hearthside");

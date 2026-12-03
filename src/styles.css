@@ -45,6 +45,11 @@
   box-sizing: border-box;
 }
 
+/* The UA [hidden] rule loses to any author display value (grid/flex) — restore it. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -127,13 +132,120 @@ body {
 }
 
 #page-img {
+  display: block;
   background: var(--paper);
   /* hard 1px pixel shadow, not a soft blur */
   box-shadow:
     1px 0 0 var(--panel-edge),
     0 1px 0 var(--panel-edge),
     2px 2px 0 var(--panel-edge);
+}
+
+.page-wrap {
+  position: relative;
   margin: auto;
+}
+
+#text-layer-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.text-layer {
+  position: absolute;
+  user-select: text;
+  cursor: text;
+}
+
+.text-layer span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  font-family: sans-serif;
+  line-height: 1;
+  transform-origin: left top;
+}
+
+.text-layer ::selection {
+  background: rgb(90 163 163 / 0.35);
+}
+
+/* One-line notice bar (scanned-document info etc.) */
+.notice {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  color: var(--ink-dim);
+  font-size: 12px;
+  padding: 6px 10px;
+  z-index: 2;
+}
+
+.notice .btn {
+  padding: 0 8px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+/* Password modal */
+.modal-host {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.5);
+  z-index: 10;
+}
+
+.modal-card {
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 3px 3px 0 var(--panel-edge);
+  padding: 20px;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  color: var(--lavender);
+}
+
+.modal-sub {
+  color: var(--ink-dim);
+  font-size: 12px;
+}
+
+.modal-sub.error {
+  color: var(--rose);
+}
+
+#pw-input {
+  background: var(--room);
+  color: var(--ink);
+  border: 1px solid var(--panel-edge);
+  padding: 8px;
+  font: inherit;
+}
+
+#pw-input:focus {
+  outline: 1px solid var(--teal);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .status {

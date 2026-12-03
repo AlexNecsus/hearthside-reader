@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod store;
+pub mod text;
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -12,12 +13,24 @@ use pdfium_render::prelude::*;
 use serde::Serialize;
 
 pub use store::{ReadingState, Store, ZoomMode};
+pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
 
-/// Thread-safe handle to the loaded PDFium library. PDFium itself is not
-/// thread-safe; the crate's `sync` feature guards every call with a global
-/// mutex and marks the engine objects Send + Sync.
+/// Process-wide serialization for all PDFium access. PDFium is not
+/// thread-safe, and pdfium-render's `sync` feature only marks the types
+/// Send + Sync — it does NOT serialize calls (its marshall mutex is taken
+/// once at init and held, not per call; parallel tests segfaulted without
+/// this). Every FFI interaction — load, render, text extraction, even
+/// document/page drops — must hold this lock.
+static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn pdfium_lock() -> std::sync::MutexGuard<'static, ()> {
+    PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Thread-safe handle to the loaded PDFium library (see PDFIUM_LOCK for how
+/// calls are actually serialized).
 static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
 
 fn pdfium() -> Result<&'static Pdfium, String> {
@@ -59,9 +72,11 @@ const CACHE_CAP_BYTES: usize = 256 * 1024 * 1024;
 /// pages the user has already moved past.
 const MAX_PREFETCH_THREADS: usize = 2;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocInfo {
+    /// Content hash identifying the document (stable across renames).
+    pub id: String,
     pub path: String,
     pub file_name: String,
     pub page_count: u16,
@@ -99,7 +114,11 @@ impl EngineState {
 
     /// Opens `path`, or the bundled development book when `None`. Replaces any
     /// currently open document and clears the render cache.
-    pub fn open(&self, path: Option<String>) -> Result<DocInfo, String> {
+    ///
+    /// Encrypted documents fail with the marker strings `password-required`
+    /// (no password given) or `password-wrong` — the frontend turns those into
+    /// an unlock prompt.
+    pub fn open(&self, path: Option<String>, password: Option<String>) -> Result<DocInfo, String> {
         let path = match path {
             Some(p) => PathBuf::from(p),
             None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dev-book.pdf"),
@@ -109,16 +128,40 @@ impl EngineState {
         }
 
         let id = store::content_hash(&path)?;
-        let document = pdfium()?
-            .load_pdf_from_file(&path, None)
-            .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+        let (document, page_count, page_width, page_height) = {
+            let _pdf = pdfium_lock();
+            // Lazy file-based loading for the common case. The file loader
+            // borrows the password for the document's whole lifetime, so the
+            // password path loads owned bytes instead (password is only
+            // needed during the call).
+            let document = match &password {
+                None => pdfium()?.load_pdf_from_file(&path, None),
+                Some(pw) => {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                    pdfium()?.load_pdf_from_byte_vec(bytes, Some(pw))
+                }
+            }
+            .map_err(|e| match &e {
+                PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+                    if password.is_some() {
+                        "password-wrong".to_string()
+                    } else {
+                        "password-required".to_string()
+                    }
+                }
+                _ => format!("failed to open {}: {e}", path.display()),
+            })?;
 
-        let pages = document.pages();
-        let first = pages
-            .first()
-            .map_err(|_| "document has no pages".to_string())?;
-        let page_count = pages.len();
-        let (page_width, page_height) = (first.width().value, first.height().value);
+            let (page_count, page_width, page_height) = {
+                let pages = document.pages();
+                let first = pages
+                    .first()
+                    .map_err(|_| "document has no pages".to_string())?;
+                (pages.len(), first.width().value, first.height().value)
+            };
+            (document, page_count, page_width, page_height)
+        };
 
         // Restored state survives renames via the content hash; clamp in case
         // the document shrank since it was last opened.
@@ -135,18 +178,23 @@ impl EngineState {
             .doc
             .lock()
             .map_err(|_| "engine state poisoned".to_string())?;
+        // Replacing the doc drops the old one — FPDF_CloseDocument is FFI
+        // too, so take the lock.
+        let _pdf = pdfium_lock();
         *guard = Some(EngineDoc {
-            id,
+            id: id.clone(),
             document,
             page_count,
         });
         drop(guard);
+        drop(_pdf);
         self.cache
             .lock()
             .map_err(|_| "cache poisoned".to_string())?
             .clear();
 
         Ok(DocInfo {
+            id,
             path: path.to_string_lossy().into_owned(),
             file_name: path
                 .file_name()
@@ -265,8 +313,20 @@ impl EngineState {
         )
     }
 
+    /// Extracts the text layer for a page: positioned lines in displayed page
+    /// coordinates for the frontend selection overlay.
+    pub fn get_text_page(&self, index: u16) -> Result<TextPageInfo, String> {
+        let guard = self
+            .doc
+            .lock()
+            .map_err(|_| "engine state poisoned".to_string())?;
+        let doc = guard.as_ref().ok_or("no document open")?;
+        text::extract_text_page(&doc.document, index)
+    }
+
     pub fn close(&self) {
         if let Ok(mut guard) = self.doc.lock() {
+            let _pdf = pdfium_lock();
             *guard = None;
         }
         if let Ok(mut cache) = self.cache.lock() {
@@ -303,25 +363,28 @@ fn render_page_at(
     index: u16,
     scale: f32,
 ) -> Result<Arc<Vec<u8>>, String> {
-    let page = document
-        .pages()
-        .get(index)
-        .map_err(|_| format!("page {index} out of range"))?;
+    let image = {
+        let _pdf = pdfium_lock();
+        let page = document
+            .pages()
+            .get(index)
+            .map_err(|_| format!("page {index} out of range"))?;
 
-    let width = (page.width().value * scale).round().max(1.0) as i32;
-    let height = (page.height().value * scale).round().max(1.0) as i32;
+        let width = (page.width().value * scale).round().max(1.0) as i32;
+        let height = (page.height().value * scale).round().max(1.0) as i32;
 
-    let bitmap = page
-        .render_with_config(
-            &PdfRenderConfig::new()
-                .set_target_width(width)
-                .set_target_height(height),
-        )
-        .map_err(|e| format!("render failed: {e}"))?;
+        let bitmap = page
+            .render_with_config(
+                &PdfRenderConfig::new()
+                    .set_target_width(width)
+                    .set_target_height(height),
+            )
+            .map_err(|e| format!("render failed: {e}"))?;
+        bitmap.as_image() // plain buffer copy, but keep it inside the lock
+    };
 
     let mut png = Cursor::new(Vec::new());
-    bitmap
-        .as_image()
+    image
         .write_to(&mut png, ImageFormat::Png)
         .map_err(|e| format!("PNG encode failed: {e}"))?;
     Ok(Arc::new(png.into_inner()))

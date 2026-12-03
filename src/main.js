@@ -2,8 +2,10 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const dialog = window.__TAURI__.dialog;
 
-const img = document.getElementById('page-img');
 const stage = document.getElementById('stage');
+const pageWrap = document.getElementById('page-wrap');
+const img = document.getElementById('page-img');
+const textHost = document.getElementById('text-layer-host');
 const statusEl = document.getElementById('status');
 const pgIndicator = document.getElementById('pg-indicator');
 const zoomPct = document.getElementById('zoom-pct');
@@ -16,6 +18,13 @@ const fitWidthBtn = document.getElementById('fit-width');
 const fitPageBtn = document.getElementById('fit-page');
 const openBtn = document.getElementById('open-file');
 const themeToggle = document.getElementById('theme-toggle');
+const notice = document.getElementById('scanned-notice');
+const dismissNoticeBtn = document.getElementById('dismiss-notice');
+const pwModal = document.getElementById('password-modal');
+const pwSub = document.getElementById('pw-sub');
+const pwInput = document.getElementById('pw-input');
+const pwOk = document.getElementById('pw-ok');
+const pwCancel = document.getElementById('pw-cancel');
 
 // --- Reader state (mirrors what gets persisted per document) ---
 let doc = null; // DocInfo from the backend
@@ -24,6 +33,9 @@ let zoomMode = 'fitPage'; // 'fitPage' | 'fitWidth' | 'custom'
 let zoomScale = 1.0; // custom-mode CSS scale
 let objectUrl = null;
 let requestId = 0; // stale-response guard: latest request wins
+let textRequestId = 0;
+let scannedDismissed = false; // per current document
+let pendingPath = null; // file waiting on the password modal
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4.0;
@@ -58,12 +70,79 @@ async function showPage(index) {
     img.src = objectUrl;
     img.style.width = `${Math.round(doc.pageWidth * css)}px`;
     img.style.height = `${Math.round(doc.pageHeight * css)}px`;
-    img.hidden = false;
+    pageWrap.hidden = false;
     statusEl.textContent = '';
     updateChrome();
     persistState();
+    loadTextLayer(pageIndex);
   } catch (err) {
     if (my === requestId) statusEl.textContent = String(err);
+  }
+}
+
+// --- Text layer (selection overlay) ---
+
+async function loadTextLayer(index) {
+  const my = ++textRequestId;
+  textHost.innerHTML = '';
+  let tp;
+  try {
+    tp = await invoke('get_text_page', { index });
+  } catch {
+    return; // selection is best-effort; rendering already succeeded
+  }
+  if (my !== textRequestId || !doc) return;
+  buildTextLayer(tp);
+  notice.hidden = tp.charCount !== 0 || scannedDismissed;
+}
+
+function buildTextLayer(tp) {
+  textHost.innerHTML = '';
+  if (!tp.lines.length) return;
+  const css = cssScale();
+  const dispW = tp.pageWidth * css;
+  const dispH = tp.pageHeight * css;
+  // Lines live in unrotated space; the layer box is unrotated-sized, centered
+  // on the (displayed) page and rotated as a whole to match the bitmap.
+  const swap = tp.rotationDeg === 90 || tp.rotationDeg === 270;
+  const unrotW = swap ? tp.pageHeight : tp.pageWidth;
+  const unrotH = swap ? tp.pageWidth : tp.pageHeight;
+
+  const layer = document.createElement('div');
+  layer.className = 'text-layer';
+  layer.style.width = `${unrotW * css}px`;
+  layer.style.height = `${unrotH * css}px`;
+  layer.style.left = `${(dispW - unrotW * css) / 2}px`;
+  layer.style.top = `${(dispH - unrotH * css) / 2}px`;
+  if (tp.rotationDeg) layer.style.transform = `rotate(${tp.rotationDeg}deg)`;
+
+  const frag = document.createDocumentFragment();
+  const spans = [];
+  for (const l of tp.lines) {
+    const s = document.createElement('span');
+    s.textContent = l.text;
+    s.style.left = `${l.x * css}px`;
+    s.style.top = `${(unrotH - l.y - l.height) * css}px`;
+    s.style.fontSize = `${l.fontSize * css}px`;
+    frag.appendChild(s);
+    spans.push([s, l]);
+  }
+  layer.appendChild(frag);
+  textHost.appendChild(layer);
+
+  // The overlay uses a generic font whose metrics differ from the PDF's
+  // embedded font; stretch each span's invisible text so it exactly covers
+  // the real line box and selection aligns with the glyphs underneath.
+  for (const [s, l] of spans) {
+    const natural = s.offsetWidth;
+    const target = l.width * css;
+    if (natural > 0 && target > 0) {
+      const sx = target / natural;
+      const rotate = l.angleDeg ? `rotate(${l.angleDeg}deg) ` : '';
+      if (Math.abs(sx - 1) > 0.02 || rotate) {
+        s.style.transform = `${rotate}scaleX(${sx.toFixed(3)})`;
+      }
+    }
   }
 }
 
@@ -91,25 +170,67 @@ function zoomBy(factor) {
   showPage(pageIndex);
 }
 
-// --- Opening documents ---
+// --- Opening documents (incl. encrypted) ---
 
-async function openPath(path) {
+async function openPath(path, password = null) {
   statusEl.textContent = 'Opening…';
   try {
-    doc = await invoke('open_document', { path });
+    doc = await invoke('open_document', { path, password });
+    pwModal.hidden = true;
     applyDoc();
   } catch (err) {
-    statusEl.textContent = String(err);
+    const msg = String(err);
+    // Match loosely: the engine sends "password-required"/"password-wrong",
+    // but any password-flavored error should open the prompt, not the status line.
+    if (msg.toLowerCase().includes('password')) {
+      pendingPath = path;
+      pwSub.textContent = msg.includes('wrong')
+        ? 'Wrong password — try again.'
+        : 'Enter the password to open this PDF.';
+      pwSub.classList.toggle('error', msg.includes('wrong'));
+      pwInput.value = '';
+      pwModal.hidden = false;
+      pwInput.focus();
+      statusEl.textContent = '';
+    } else {
+      statusEl.textContent = msg;
+    }
   }
 }
 
-function applyDoc() {
+pwOk.addEventListener('click', () => {
+  if (pendingPath) openPath(pendingPath, pwInput.value);
+});
+pwInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && pendingPath) openPath(pendingPath, pwInput.value);
+  if (e.key === 'Escape') pwModal.hidden = true;
+  e.stopPropagation();
+});
+pwCancel.addEventListener('click', () => {
+  pwModal.hidden = true;
+  pendingPath = null;
+  statusEl.textContent = 'Open cancelled.';
+});
+
+async function applyDoc() {
   docTitle.textContent = doc.fileName;
   const s = doc.state;
   zoomMode = s ? s.zoomMode : 'fitPage';
   zoomScale = s ? s.zoomScale : 1.0;
+  scannedDismissed = await invoke('get_setting', { key: `scanned-dismissed:${doc.id}` })
+    .then((v) => v === '1')
+    .catch(() => false);
+  notice.hidden = true;
   showPage(s ? s.lastPage : 0);
 }
+
+dismissNoticeBtn.addEventListener('click', () => {
+  notice.hidden = true;
+  scannedDismissed = true;
+  if (doc) {
+    invoke('set_setting', { key: `scanned-dismissed:${doc.id}`, value: '1' }).catch(() => {});
+  }
+});
 
 openBtn.addEventListener('click', async () => {
   try {
@@ -148,7 +269,7 @@ fitPageBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (!doc) return;
+  if (!doc || !pwModal.hidden) return;
   switch (e.key) {
     case 'ArrowLeft':
     case 'PageUp':
@@ -234,7 +355,7 @@ async function boot() {
   const theme = await invoke('get_setting', { key: 'theme' }).catch(() => null);
   if (theme) document.documentElement.dataset.theme = theme;
   try {
-    doc = await invoke('open_document', { path: null });
+    doc = await invoke('open_document', { path: null, password: null });
     applyDoc();
   } catch (err) {
     statusEl.textContent = String(err);

@@ -17,7 +17,7 @@ fn temp_engine(tag: &str) -> EngineState {
 #[test]
 fn renders_first_page_to_png() {
     let state = temp_engine("render");
-    let info = state.open(None).expect("open dev book");
+    let info = state.open(None, None).expect("open dev book");
     assert_eq!(info.page_count, 3);
     assert!(info.page_width > 600.0 && info.page_height > 700.0);
 
@@ -37,14 +37,14 @@ fn renders_first_page_to_png() {
 #[test]
 fn page_out_of_range_is_an_error_not_a_crash() {
     let state = temp_engine("range");
-    state.open(None).expect("open dev book");
+    state.open(None, None).expect("open dev book");
     assert!(state.render_page_png(99, 1.0).is_err());
 }
 
 #[test]
 fn reading_state_survives_close_and_reopen() {
     let state = temp_engine("state");
-    let info = state.open(None).expect("open dev book");
+    let info = state.open(None, None).expect("open dev book");
     assert!(info.state.is_none(), "fresh document has no saved state");
 
     state
@@ -52,7 +52,7 @@ fn reading_state_survives_close_and_reopen() {
         .expect("save reading state");
     state.close();
 
-    let info = state.open(None).expect("reopen dev book");
+    let info = state.open(None, None).expect("reopen dev book");
     let restored = info.state.expect("reading state restored");
     assert_eq!(restored.last_page, 2);
     assert_eq!(restored.zoom_mode, ZoomMode::Custom);
@@ -62,7 +62,7 @@ fn reading_state_survives_close_and_reopen() {
 #[test]
 fn render_miss_prefetches_neighbouring_pages() {
     let state = temp_engine("cache");
-    state.open(None).expect("open dev book");
+    state.open(None, None).expect("open dev book");
     assert_eq!(state.cached_page_count(), 0);
 
     state.render_page_png(0, 1.0).expect("render page 0");
