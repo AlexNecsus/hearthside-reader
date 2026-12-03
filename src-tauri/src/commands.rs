@@ -1,7 +1,7 @@
 use tauri::ipc::Response;
 use tauri::State;
 
-use crate::engine::{DocInfo, EngineState, ZoomMode};
+use crate::engine::{DocInfo, EngineState, TextPageInfo, ZoomMode};
 
 // Commands are async so PDFium/SQLite work runs on the async runtime's
 // worker threads — never on the webview's UI thread (MVP criterion 3).
@@ -10,8 +10,9 @@ use crate::engine::{DocInfo, EngineState, ZoomMode};
 pub async fn open_document(
     state: State<'_, EngineState>,
     path: Option<String>,
+    password: Option<String>,
 ) -> Result<DocInfo, String> {
-    state.open(path)
+    state.open(path, password)
 }
 
 /// Returns the rendered page as PNG bytes (delivered to the frontend as a
@@ -26,6 +27,15 @@ pub async fn render_page(
     state
         .render_page_png(index, scale)
         .map(|png| Response::new((*png).clone()))
+}
+
+/// Text layer for the selection overlay: positioned lines in page points.
+#[tauri::command]
+pub async fn get_text_page(
+    state: State<'_, EngineState>,
+    index: u16,
+) -> Result<TextPageInfo, String> {
+    state.get_text_page(index)
 }
 
 #[tauri::command]

@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M1 reading core (PR #15, stacked on #14).
+Last updated: after M2 text layer (PR #17).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M1 reading core complete
+## 3. Status: M2 text layer complete
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -54,17 +54,22 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   open. Perf: cold open + first render of generated 300-page PDF ≈ 167 ms
   (budget 500 ms) after `profile.dev.package."*" opt-level = 2`.
   Gate passed: user-verified incl. real-PDF open and position restore.
+- **M2 — Text layer** (PR #17): PDFium text extraction → geometric line
+  grouping (column-gutter splits, word-gap spaces) → invisible DOM overlay
+  with per-line scaleX stretch → native selection (drag, double-click,
+  copy). Rotation handled by rotating the whole layer (lines stay in
+  unrotated space). Scanned-page notice (dismissal remembered per document).
+  Encrypted-PDF password prompt (markers `password-required`/`password-wrong`;
+  RC4-encrypted fixture via `tools/make-locked-book.mjs`). Gate passed:
+  user-verified selection, corpus pages, unlock flow end-to-end.
 
 ### Next step
-**M2 — Text layer** (branch `feature/m2-text-layer`):
-extraction pipeline (PDFium text page → char boxes → JSON), selection
-overlay (PDF.js text-layer pattern), misalignment fixes (rotated/multi-
-column), scanned-PDF notice, encrypted-PDF prompt.
-Gate: selection pixel-accurate on a test corpus (multi-column, rotated,
-CJK sample).
+**M3 — Highlights & bookmarks** (branch `feature/m3-highlights-bookmarks`):
+selection popup (3 colors), highlight persistence (quad geometry), ribbon
+bookmark toggle + drawer, motion settings honored. Preceded by a small
+page-number-input PR (user request). Gate: MVP criteria 4–5.
 
-Then per roadmap: M3 highlights/bookmarks → M4 shelf & polish
-→ M5 hardening/release.
+Then per roadmap: M4 shelf & polish → M5 hardening/release.
 
 ## 4. Locked decisions
 
@@ -87,6 +92,27 @@ Then per roadmap: M3 highlights/bookmarks → M4 shelf & polish
   library mutex — it is `sync` (which implies `thread_safe`) that marks
   `Pdfium`/`PdfDocument`/etc. Send + Sync. Tauri managed state requires
   this; without `sync` you get a wall of E0277.
+- **`sync` does NOT serialize PDFium calls** — its marshall mutex is taken
+  once at init and held, not per call (read `bindings/thread_safe.rs`).
+  Parallel calls segfaulted (0xc0000005). ALL FFI — load, render, text
+  extraction, even document/page drops — must hold our own process-wide
+  `PDFIUM_LOCK` in `engine/mod.rs`. Lock order: doc mutex → PDFIUM_LOCK,
+  never the reverse.
+- **PDFium char boxes are in *unrotated* page space** while page dims and
+  rendering apply /Rotate. Group lines in unrotated space (where text reads
+  left-to-right), send page `rotation_deg` separately, and rotate the whole
+  text-layer div in CSS — never transform individual chars.
+- **PDFium synthesizes \r\n at text-object boundaries** in the chars
+  iterator — skip control chars or line text gets polluted.
+- **`load_pdf_from_file` borrows the password for the document's lifetime**
+  (`Option<&'a str>` tied to the doc) — the password path must use
+  `load_pdf_from_byte_vec` (owned bytes) instead.
+- **`tauri://drag-*` events need `core:event:default`** in capabilities —
+  `core:default` does NOT include it. Symptom: listen() promises reject
+  silently (unawaited), drops do nothing, no console error.
+- **`[hidden]` loses to any author `display:` rule** (grid/flex) — the modal
+  and notice were permanently visible until a global
+  `[hidden]{display:none!important}` rule was added.
 - **PDFium DLL is not committed.** `tools/fetch-pdfium.sh` fetches the pinned
   bblanchon release into the gitignored `src-tauri/pdfium/`. Engine lookup
   order: `<exe dir>/pdfium/` (release bundle resource) → `src-tauri/pdfium/`
@@ -101,6 +127,9 @@ Then per roadmap: M3 highlights/bookmarks → M4 shelf & polish
   opt-level = 2` keeps our code debuggable while deps stay optimized.
 - **`tauri dev` watches `src-tauri/` only**, and the frontend is embedded
   into the exe at compile time — frontend changes need a dev-process restart.
+  A sub-3s "Finished" build means the re-embed was skipped; `touch
+  src-tauri/build.rs` to force it. Never run cargo builds while a dev
+  session is live (target-dir lock contention stalled a build for hours).
 - **Flex column children won't scroll without `min-height: 0`** — without it
   the stage grew past the window and the *window* scrolled instead (white,
   unstyleable viewport scrollbar). Also: `color-scheme` alone doesn't
@@ -143,13 +172,27 @@ Then per roadmap: M3 highlights/bookmarks → M4 shelf & polish
 - `docs/PROJECT_STATE.md` — this file (the "where we are")
 - `src/` — app frontend: static HTML/CSS/JS, no bundler (`withGlobalTauri`)
 - `src-tauri/` — Tauri v2 app + Rust core (`src/engine/` PDFium wrapper +
-  render cache + SQLite store, `src/commands.rs` async IPC)
+  render cache + SQLite store + text extraction, `src/commands.rs` async IPC)
 - `src-tauri/tests/` — headless gates: `render.rs` (pipeline, persistence,
-  prefetch), `perf.rs` (300-page cold-open budget)
-- `src-tauri/assets/dev-book.pdf` — generated 3-page test document (committed)
+  prefetch), `perf.rs` (300-page cold-open budget), `text.rs` (extraction,
+  column grouping, rotation, CJK, scanned detection, password flow)
+- `src-tauri/assets/` — committed fixtures: `dev-book.pdf` (3 pages, boot
+  default), `test-corpus.pdf` (columns/rotated/CJK/scanned),
+  `locked-book.pdf` (RC4-encrypted, password "hearthside")
 - `src-tauri/pdfium/` — PDFium DLL, gitignored; run `tools/fetch-pdfium.sh`
 - `tools/fetch-pdfium.sh` — fetches pinned bblanchon PDFium release
-- `tools/make-dev-book.mjs` / `tools/make-icon.mjs` — asset generators
+- `tools/make-dev-book.mjs` / `make-test-corpus.mjs` / `make-locked-book.mjs`
+  / `make-icon.mjs` — asset generators
 - `mockup/index.html` — interactive design mockup (throwaway UI code)
 - `mockup/vendor/page-flip.js` — vendored MIT flip engine fork
 - `tools/flip-test/` — Puppeteer visual regression harness
+
+## 8. Requested features (user, not yet scheduled)
+
+- **Page-number input** (click "PG 58" → type → jump). Small; planned as a
+  standalone PR right after M2 lands, before M3.
+- **Multiple reader windows (up to 5).** Undecided design: separate OS
+  processes already work (shared SQLite is safe, engine state is
+  per-process) vs. multiple webview windows in one process (shared cache,
+  but window-scoped commands need a window→document map). Candidate for M4
+  (shelf interactions) or later; decide when the shelf exists.

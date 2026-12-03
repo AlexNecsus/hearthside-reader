@@ -4,9 +4,9 @@ A cozy pixel-art desktop PDF reader — SumatraPDF's speed and simplicity,
 wrapped in a calm, retro reading-room atmosphere. Rust-centered, local-first,
 no accounts, no tracking.
 
-> Status: **M1 — reading core** (navigation, zoom, render cache, SQLite
-> persistence). See `docs/PROJECT_STATE.md` for where we are and
-> `docs/research.md` for the full plan.
+> Status: **M2 — text layer** (selection overlay, scanned/encrypted handling).
+> See `docs/PROJECT_STATE.md` for where we are and `docs/research.md` for
+> the full plan.
 
 ## What's here
 
@@ -41,9 +41,18 @@ onto the window.
   wheel. When zoomed in past the window, the wheel scrolls within the page.
 - **Zoom:** − / +, Ctrl + mouse wheel, FIT W (fit width), FIT P (fit page);
   current zoom % is shown in the footer.
+- **Text:** drag-select or double-click to select, Ctrl+C to copy (invisible
+  text layer over the rendered page).
+- **Scanned pages** (no text layer) get a one-line notice; dismissal is
+  remembered per document.
+- **Encrypted PDFs** prompt for the password on open.
 - **Persistence:** page position, zoom mode, and theme (◐ button) are saved
   per document (keyed by content hash — renames don't lose state) and
   restored on reopen.
+
+Test fixtures in `src-tauri/assets/` (drop onto the window): `dev-book.pdf`
+(boot default), `test-corpus.pdf` (two-column / rotated / CJK / scanned
+pages), `locked-book.pdf` (encrypted; password `hearthside`).
 
 Headless checks (no window needed):
 

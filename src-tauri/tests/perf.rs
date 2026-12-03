@@ -66,7 +66,7 @@ fn cold_open_and_first_render_under_budget() {
 
     let t0 = Instant::now();
     let info = state
-        .open(Some(pdf.to_string_lossy().into_owned()))
+        .open(Some(pdf.to_string_lossy().into_owned()), None)
         .expect("open 300-page pdf");
     let t_open = t0.elapsed();
     let t1 = Instant::now();
