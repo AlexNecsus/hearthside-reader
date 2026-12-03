@@ -295,7 +295,60 @@ body {
 }
 
 .pg-indicator {
+  min-width: 0;
+}
+
+.pg-indicator#pg-indicator {
   min-width: 110px;
+}
+
+button.pg-indicator,
+button.zoom-pct {
+  background: none;
+  border: 1px solid transparent;
+  cursor: text;
+}
+
+button.pg-indicator:hover,
+button.zoom-pct:hover {
+  border-color: var(--panel-edge);
+  color: var(--teal-bright);
+}
+
+.edit-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-input,
+.zoom-input {
+  background: var(--room);
+  color: var(--ink);
+  border: 1px solid var(--teal);
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  text-align: center;
+  padding: 6px 4px;
+  outline: none;
+}
+
+.pg-input {
+  width: 56px;
+}
+
+.zoom-input {
+  width: 64px;
+}
+
+.btn.icon {
+  padding: 4px 8px;
+}
+
+.btn.icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .zoom-pct {
@@ -318,18 +371,7 @@ body {
   cursor: pointer;
 }
 
-.btn.fit {
-  font-family: 'Press Start 2P', monospace;
-  font-size: 8px;
-  padding: 8px 10px;
-}
-
 .btn:hover:not(:disabled) {
-  color: var(--teal-bright);
-  border-color: var(--teal);
-}
-
-.btn.active {
   color: var(--teal-bright);
   border-color: var(--teal);
 }
