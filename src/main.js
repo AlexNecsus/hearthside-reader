@@ -8,7 +8,12 @@ const img = document.getElementById('page-img');
 const textHost = document.getElementById('text-layer-host');
 const statusEl = document.getElementById('status');
 const pgIndicator = document.getElementById('pg-indicator');
+const pgEdit = document.getElementById('pg-edit');
+const pgInput = document.getElementById('pg-input');
+const pgTotal = document.getElementById('pg-total');
 const zoomPct = document.getElementById('zoom-pct');
+const zoomEdit = document.getElementById('zoom-edit');
+const zoomInput = document.getElementById('zoom-input');
 const docTitle = document.getElementById('doc-title');
 const prevBtn = document.getElementById('prev');
 const nextBtn = document.getElementById('next');
@@ -151,8 +156,6 @@ function updateChrome() {
   prevBtn.disabled = pageIndex === 0;
   nextBtn.disabled = pageIndex === doc.pageCount - 1;
   zoomPct.textContent = `${Math.round(cssScale() * 100)}%`;
-  fitWidthBtn.classList.toggle('active', zoomMode === 'fitWidth');
-  fitPageBtn.classList.toggle('active', zoomMode === 'fitPage');
 }
 
 // Write-through persistence: a 1-row UPDATE per turn is cheap (no debounce).
@@ -257,6 +260,69 @@ listen('tauri://drag-drop', (e) => {
 
 prevBtn.addEventListener('click', () => showPage(pageIndex - 1));
 nextBtn.addEventListener('click', () => showPage(pageIndex + 1));
+
+// Click the page indicator to type a page number directly (total stays).
+pgIndicator.addEventListener('click', () => {
+  if (!doc) return;
+  pgIndicator.hidden = true;
+  pgEdit.hidden = false;
+  pgTotal.textContent = `/ ${doc.pageCount}`;
+  pgInput.value = String(pageIndex + 1);
+  pgInput.focus();
+  pgInput.select();
+});
+
+function commitPageInput() {
+  if (pgEdit.hidden) return; // Escape already cancelled
+  const n = parseInt(pgInput.value, 10);
+  pgEdit.hidden = true;
+  pgIndicator.hidden = false;
+  if (doc && Number.isFinite(n) && n >= 1 && n <= doc.pageCount) {
+    showPage(n - 1);
+  }
+}
+
+pgInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') commitPageInput();
+  if (e.key === 'Escape') {
+    pgEdit.hidden = true;
+    pgIndicator.hidden = false;
+  }
+  e.stopPropagation();
+});
+pgInput.addEventListener('blur', commitPageInput);
+
+// Same for the zoom readout: click → type an exact percentage.
+zoomPct.addEventListener('click', () => {
+  if (!doc) return;
+  zoomPct.hidden = true;
+  zoomEdit.hidden = false;
+  zoomInput.value = String(Math.round(cssScale() * 100));
+  zoomInput.focus();
+  zoomInput.select();
+});
+
+function commitZoomInput() {
+  if (zoomEdit.hidden) return; // Escape already cancelled
+  const n = parseFloat(zoomInput.value);
+  zoomEdit.hidden = true;
+  zoomPct.hidden = false;
+  if (doc && Number.isFinite(n)) {
+    zoomMode = 'custom';
+    zoomScale = clampZoom(n / 100);
+    showPage(pageIndex);
+  }
+}
+
+zoomInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') commitZoomInput();
+  if (e.key === 'Escape') {
+    zoomEdit.hidden = true;
+    zoomPct.hidden = false;
+  }
+  e.stopPropagation();
+});
+zoomInput.addEventListener('blur', commitZoomInput);
 zoomOutBtn.addEventListener('click', () => zoomBy(1 / 1.25));
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
 fitWidthBtn.addEventListener('click', () => {

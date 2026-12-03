@@ -28,15 +28,28 @@
 
     <footer class="toolbar">
       <button id="prev" class="btn" title="Previous page (← / PgUp)">‹</button>
-      <span class="pg-indicator" id="pg-indicator">PG – / –</span>
+      <button class="pg-indicator" id="pg-indicator" title="Click to type a page number">PG – / –</button>
+      <span class="edit-cluster" id="pg-edit" hidden>
+        <span class="pg-indicator">PG</span>
+        <input id="pg-input" class="pg-input" type="text" inputmode="numeric" />
+        <span class="pg-indicator" id="pg-total">/ –</span>
+      </span>
       <button id="next" class="btn" title="Next page (→ / PgDn)">›</button>
       <span class="sep"></span>
       <button id="zoom-out" class="btn" title="Zoom out (Ctrl+−)">−</button>
-      <span class="zoom-pct" id="zoom-pct" title="Zoom level">–</span>
+      <button class="zoom-pct" id="zoom-pct" title="Click to type a zoom level">–</button>
+      <span class="edit-cluster" id="zoom-edit" hidden>
+        <input id="zoom-input" class="zoom-input" type="text" inputmode="decimal" />
+        <span class="zoom-pct">%</span>
+      </span>
       <button id="zoom-in" class="btn" title="Zoom in (Ctrl+=)">+</button>
       <span class="sep"></span>
-      <button id="fit-width" class="btn fit" title="Fit page width">FIT W</button>
-      <button id="fit-page" class="btn fit" title="Fit whole page">FIT P</button>
+      <button id="fit-width" class="btn icon" title="Fit page width">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M0 3h1v10H0zM15 3h1v10h-1zM3 7h10v2H3zM4 5h1v1H4zM3 6h1v1H3zM3 9h1v1H3zM4 10h1v1H4zM11 5h1v1h-1zM12 6h1v1h-1zM12 9h1v1h-1zM11 10h1v1h-1z"/></svg>
+      </button>
+      <button id="fit-page" class="btn icon" title="Fit whole page">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M1 1h6v2H3v4H1zM15 15H9v-2h4V9h2zM4 4h2v2H4zM7 7h2v2H7zM10 10h2v2h-2z"/></svg>
+      </button>
     </footer>
 
     <div class="modal-host" id="password-modal" hidden>
