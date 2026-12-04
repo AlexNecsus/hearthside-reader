@@ -90,3 +90,28 @@ fn bookmark_operations_without_document_do_not_panic() {
     assert!(state.toggle_bookmark(0, None).is_err());
     assert!(state.list_bookmarks().is_err());
 }
+
+#[test]
+fn recent_documents_newest_first() {
+    let state = temp_engine("recents");
+    state.open(None, None).expect("open dev book");
+    state.toggle_bookmark(1, None).expect("bookmark dev book");
+    let corpus = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/test-corpus.pdf")
+        .to_string_lossy()
+        .into_owned();
+    state.open(Some(corpus), None).expect("open corpus");
+
+    let recents = state.list_recent_documents().expect("list recents");
+    assert_eq!(recents.len(), 2);
+    assert!(
+        recents[0].file_name == "test-corpus.pdf",
+        "most recently opened first: {:?}",
+        recents[0].file_name
+    );
+    assert!(recents[1].file_name.starts_with("dev-book"));
+    assert!(recents.iter().all(|d| d.exists));
+    assert!(recents[0].page_count == 4 && recents[1].page_count == 3);
+    assert_eq!(recents[0].bookmark_count, 0);
+    assert_eq!(recents[1].bookmark_count, 1, "bookmark counted on the shelf");
+}

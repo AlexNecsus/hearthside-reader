@@ -23,6 +23,7 @@ pub fn run() {
             commands::add_highlight,
             commands::remove_highlight,
             commands::list_highlights,
+            commands::list_recent_documents,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hearthside");

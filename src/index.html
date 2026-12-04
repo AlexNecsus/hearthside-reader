@@ -8,14 +8,50 @@
   </head>
   <body>
     <header class="titlebar">
-      <span class="app-mark">HEARTHSIDE</span>
+      <button id="logo" class="logo" title="Back to shelf" disabled>
+        <svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="3" y="3" width="4" height="2" fill="#5aa3a3"/><rect x="9" y="3" width="4" height="2" fill="#5aa3a3"/>
+          <rect x="1" y="5" width="14" height="2" fill="#5aa3a3"/><rect x="1" y="7" width="14" height="2" fill="#5aa3a3"/>
+          <rect x="3" y="9" width="10" height="2" fill="#5aa3a3"/><rect x="5" y="11" width="6" height="2" fill="#5aa3a3"/>
+          <rect x="7" y="13" width="2" height="2" fill="#5aa3a3"/>
+          <rect x="5" y="5" width="2" height="2" fill="#7fc4c4"/>
+          <rect x="11" y="5" width="2" height="2" fill="#9a8fc9"/>
+        </svg>
+        <span class="px app-mark">HEARTHSIDE</span>
+      </button>
       <span class="doc-title" id="doc-title">—</span>
+      <button id="settings-btn" class="btn icon" title="Settings">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M3 2h2v12H3zM7 2h2v12H7zM11 2h2v12h-2zM2 4h4v3H2zM6 8h4v3H6zM10 11h4v3h-4z"/></svg>
+      </button>
       <button id="motion-toggle" class="btn motion" title="Motion: full / reduced / off">FULL</button>
       <button id="open-file" class="btn" title="Open a PDF (or drop one anywhere)">Open…</button>
       <button id="theme-toggle" class="btn" title="Toggle theme">◐</button>
     </header>
 
-    <main class="stage" id="stage">
+    <main class="shelf" id="shelf">
+      <div class="scene" id="scene">
+        <div class="window">
+          <div class="rain" id="rain"></div>
+          <div class="moon"></div>
+        </div>
+        <div class="sill"></div>
+        <button class="lamp" id="lamp" title="Toggle lamp"><span class="shade"></span><span class="stem"></span><span class="base"></span><span class="glow"></span></button>
+        <div class="scene-caption px">RAINY NIGHT · QUIET LIBRARY</div>
+      </div>
+      <div class="desk"></div>
+      <section class="shelf-body">
+        <h2 class="shelf-title px">YOUR SHELF</h2>
+        <div class="shelf-grid" id="shelf-grid"></div>
+        <div class="shelf-empty" id="shelf-empty" hidden>
+          <p>Your shelf is empty.</p>
+          <p class="dim">Open a PDF, or drop one anywhere in the window.</p>
+          <button id="sample-book" class="btn">Open the sample book</button>
+        </div>
+        <p class="shelf-hint">Click a book to continue reading. The lamp toggles its own light; the rain and progress strips are the entire gamification budget of this screen.</p>
+      </section>
+    </main>
+
+    <main class="stage" id="stage" hidden>
       <div class="page-wrap" id="page-wrap" hidden>
         <img id="page-img" alt="Rendered PDF page" draggable="false" />
         <div id="hl-layer-host"></div>
@@ -28,7 +64,6 @@
         <span>Scanned document — text selection unavailable</span>
         <button class="btn" id="dismiss-notice" title="Don't show for this document">×</button>
       </div>
-      <div class="status" id="status">Loading…</div>
 
       <aside class="drawer" id="drawer" hidden>
         <div class="drawer-title">BOOKMARKS</div>
@@ -37,7 +72,9 @@
       </aside>
     </main>
 
-    <footer class="toolbar">
+    <div class="status" id="status"></div>
+
+    <footer class="toolbar" id="toolbar" hidden>
       <button id="prev" class="btn" title="Previous page (← / PgUp)">‹</button>
       <button class="pg-indicator" id="pg-indicator" title="Click to type a page number">PG – / –</button>
       <span class="edit-cluster" id="pg-edit" hidden>
@@ -89,6 +126,27 @@
         <div class="modal-actions">
           <button id="pw-cancel" class="btn">Cancel</button>
           <button id="pw-ok" class="btn">Unlock</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-host" id="settings-modal" hidden>
+      <div class="modal-card">
+        <div class="modal-title">SETTINGS</div>
+        <div class="set-row">
+          <span class="set-label">Theme</span>
+          <button class="btn set-choice" id="set-theme-dark">Dark</button>
+          <button class="btn set-choice" id="set-theme-light">Light</button>
+        </div>
+        <div class="set-row">
+          <span class="set-label">Motion</span>
+          <button class="btn set-choice" id="set-motion-full">FULL</button>
+          <button class="btn set-choice" id="set-motion-reduced">RED</button>
+          <button class="btn set-choice" id="set-motion-off">OFF</button>
+        </div>
+        <div class="set-note">Library: %APPDATA%/hearthside/library.db<br />v0.1.0 — local-first, no network calls.</div>
+        <div class="modal-actions">
+          <button id="settings-close" class="btn">Close</button>
         </div>
       </div>
     </div>

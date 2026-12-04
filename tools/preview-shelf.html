@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- Static preview of the app's shelf view for screenshot regression checks.
+     Uses the real src/styles.css. Run via tools/flip-test/preview.js -->
+<html lang="en" data-theme="dark" data-motion="full">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="../src/styles.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <button class="logo" disabled>
+        <svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="3" y="3" width="4" height="2" fill="#5aa3a3"/><rect x="9" y="3" width="4" height="2" fill="#5aa3a3"/>
+          <rect x="1" y="5" width="14" height="2" fill="#5aa3a3"/><rect x="1" y="7" width="14" height="2" fill="#5aa3a3"/>
+          <rect x="3" y="9" width="10" height="2" fill="#5aa3a3"/><rect x="5" y="11" width="6" height="2" fill="#5aa3a3"/>
+          <rect x="7" y="13" width="2" height="2" fill="#5aa3a3"/>
+          <rect x="5" y="5" width="2" height="2" fill="#7fc4c4"/>
+          <rect x="11" y="5" width="2" height="2" fill="#9a8fc9"/>
+        </svg>
+        <span class="px app-mark">HEARTHSIDE</span>
+      </button>
+      <span class="doc-title">—</span>
+      <button class="btn icon" title="Settings">
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><path d="M3 2h2v12H3zM7 2h2v12H7zM11 2h2v12h-2zM2 4h4v3H2zM6 8h4v3H6zM10 11h4v3h-4z"/></svg>
+      </button>
+      <button class="btn motion">FULL</button>
+      <button class="btn">Open…</button>
+      <button class="btn">◐</button>
+    </header>
+
+    <main class="shelf" id="shelf">
+      <div class="scene" id="scene">
+        <div class="window">
+          <div class="rain" id="rain"></div>
+          <div class="moon"></div>
+        </div>
+        <div class="sill"></div>
+        <button class="lamp" id="lamp" title="Toggle lamp"><span class="shade"></span><span class="stem"></span><span class="base"></span><span class="glow"></span></button>
+        <div class="scene-caption px">RAINY NIGHT · QUIET LIBRARY</div>
+      </div>
+      <div class="desk"></div>
+      <section class="shelf-body">
+        <h2 class="shelf-title px">YOUR SHELF</h2>
+        <div class="shelf-grid" id="shelf-grid"></div>
+        <p class="shelf-hint">Click a book to continue reading. The lamp toggles its own light; the rain and progress strips are the entire gamification budget of this screen.</p>
+      </section>
+    </main>
+
+    <script>
+      // rain
+      const rain = document.getElementById('rain');
+      for (let i = 0; i < 22; i++) {
+        const drop = document.createElement('span');
+        drop.style.left = `${(i * 47.3) % 100}%`;
+        drop.style.animationDelay = `${(i * 137) % 900}ms`;
+        drop.style.animationDuration = `${750 + ((i * 211) % 400)}ms`;
+        rain.appendChild(drop);
+      }
+      // sample books (mockup palette + heights, colored tabs, truncation)
+      const grid = document.getElementById('shelf-grid');
+      const truncateSpine = (name, heightPx) => {
+        const rows = Math.floor((heightPx - 26) / 13);
+        const budget = Math.max(4, rows * 3);
+        return name.length > budget ? `${name.slice(0, budget - 1)}…` : name;
+      };
+      const books = [
+        { t: 'DEV-BOOK', p: 33, c: '#7fa3a0', bm: 'lavender', h: 150 },
+        { t: 'LOCKED-BOOK', p: 100, c: '#9388b3', bm: null, h: 168 },
+        { t: 'AOPS.COUNTING&PROB', p: 12, c: '#8fae93', bm: 'teal', h: 158 },
+        { t: 'A-VERY-LONG-DOCUMENT-NAME-FOR-TESTING', p: 61, c: '#b08a9a', bm: null, h: 142 },
+      ];
+      for (const b of books) {
+        const book = document.createElement('button');
+        book.className = 'book';
+        book.style.setProperty('--spine-color', b.c);
+        book.style.height = `${b.h}px`;
+        book.innerHTML = `<span class="spine-title px">${truncateSpine(b.t, b.h)}</span>
+          <span class="prog"><i style="width:${b.p}%"></i></span>
+          ${b.bm ? `<span class="bm-tab" style="background:var(--${b.bm})"></span>` : ''}`;
+        grid.appendChild(book);
+      }
+      const add = document.createElement('button');
+      add.className = 'addbook';
+      add.textContent = '+';
+      grid.appendChild(add);
+    </script>
+  </body>
+</html>
