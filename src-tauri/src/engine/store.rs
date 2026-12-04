@@ -66,6 +66,18 @@ pub struct Highlight {
     pub text: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentDoc {
+    pub id: String,
+    pub path: String,
+    pub page_count: u16,
+    pub last_page: u16,
+    pub bookmark_count: i64,
+    pub bookmark_color: Option<String>,
+    pub updated_at: i64,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -335,6 +347,35 @@ impl Store {
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("list highlights: {e}"))
+    }
+
+    pub fn list_recent_documents(&self, limit: u32) -> Result<Vec<RecentDoc>, String> {
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT d.id, d.path, d.page_count, d.last_page, d.updated_at,
+                        (SELECT COUNT(*) FROM bookmarks b WHERE b.doc_id = d.id),
+                        (SELECT b.color FROM bookmarks b WHERE b.doc_id = d.id
+                         ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1)
+                 FROM documents d
+                 ORDER BY d.updated_at DESC, d.rowid DESC LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok(RecentDoc {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    page_count: row.get(2)?,
+                    last_page: row.get(3)?,
+                    updated_at: row.get(4)?,
+                    bookmark_count: row.get(5)?,
+                    bookmark_color: row.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("list recent documents: {e}"))
     }
 }
 

@@ -85,6 +85,19 @@ pub struct DocInfo {
     pub state: Option<ReadingState>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentDocInfo {
+    pub id: String,
+    pub path: String,
+    pub file_name: String,
+    pub page_count: u16,
+    pub last_page: u16,
+    pub bookmark_count: i64,
+    pub bookmark_color: Option<String>,
+    pub exists: bool,
+}
+
 struct EngineDoc {
     id: String,
     document: PdfDocument<'static>,
@@ -398,6 +411,31 @@ impl EngineState {
     pub fn list_highlights(&self) -> Result<Vec<Highlight>, String> {
         let id = self.current_doc_id()?;
         self.store.list_highlights(&id)
+    }
+
+    /// Recent documents for the shelf view, most recently opened first.
+    pub fn list_recent_documents(&self) -> Result<Vec<RecentDocInfo>, String> {
+        Ok(self
+            .store
+            .list_recent_documents(50)?
+            .into_iter()
+            .map(|d| {
+                let path = PathBuf::from(&d.path);
+                RecentDocInfo {
+                    id: d.id,
+                    file_name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    exists: path.exists(),
+                    path: d.path,
+                    page_count: d.page_count,
+                    last_page: d.last_page,
+                    bookmark_count: d.bookmark_count,
+                    bookmark_color: d.bookmark_color,
+                }
+            })
+            .collect())
     }
 
     pub fn close(&self) {

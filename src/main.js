@@ -41,6 +41,17 @@ const pwSub = document.getElementById('pw-sub');
 const pwInput = document.getElementById('pw-input');
 const pwOk = document.getElementById('pw-ok');
 const pwCancel = document.getElementById('pw-cancel');
+const shelf = document.getElementById('shelf');
+const shelfGrid = document.getElementById('shelf-grid');
+const shelfEmpty = document.getElementById('shelf-empty');
+const logo = document.getElementById('logo');
+const sampleBookBtn = document.getElementById('sample-book');
+const toolbar = document.getElementById('toolbar');
+const settingsBtn = document.getElementById('settings-btn');
+const settingsModal = document.getElementById('settings-modal');
+const settingsClose = document.getElementById('settings-close');
+const lamp = document.getElementById('lamp');
+const rain = document.getElementById('rain');
 
 // --- Reader state (mirrors what gets persisted per document) ---
 let doc = null; // DocInfo from the backend
@@ -476,7 +487,172 @@ drawerToggle.addEventListener('click', () => {
   if (!drawer.hidden) renderDrawer();
 });
 
-// --- Opening documents (incl. encrypted) ---
+// --- Views: shelf ↔ reader ---
+
+function showShelf() {
+  stage.hidden = true;
+  toolbar.hidden = true;
+  shelf.hidden = false;
+  logo.disabled = true;
+  docTitle.textContent = '—';
+  renderShelf();
+}
+
+function showReader() {
+  shelf.hidden = true;
+  stage.hidden = false;
+  toolbar.hidden = false;
+  logo.disabled = false;
+  pokeToolbar();
+}
+
+logo.addEventListener('click', () => {
+  if (!logo.disabled) showShelf();
+});
+
+// Footer auto-hides after 2.5 s of reading; any pointer/key activity brings
+// it back. Never hides while an input, drawer, or popup is open, or while
+// the pointer rests on it.
+let toolbarTimer = null;
+
+function pokeToolbar() {
+  if (toolbar.hidden) return;
+  toolbar.classList.remove('faded');
+  clearTimeout(toolbarTimer);
+  toolbarTimer = setTimeout(() => {
+    const busy =
+      !pgEdit.hidden ||
+      !zoomEdit.hidden ||
+      !drawer.hidden ||
+      !selPopup.hidden ||
+      !hlPopup.hidden;
+    if (!busy && !toolbar.matches(':hover')) toolbar.classList.add('faded');
+  }, 2500);
+}
+
+stage.addEventListener('mousemove', pokeToolbar);
+window.addEventListener('keydown', pokeToolbar);
+stage.addEventListener('wheel', pokeToolbar, { passive: true });
+
+// Mockup's pastel spine palette (fixed hexes, theme-independent).
+const SPINE_COLORS = ['#7fa3a0', '#9388b3', '#8fae93', '#b08a9a', '#7e93a8', '#96a888', '#7d8fb0'];
+
+// Hash-picked per book, but never the same as the previous book on the shelf.
+function spineColor(id, avoid) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  let idx = h % SPINE_COLORS.length;
+  while (SPINE_COLORS[idx] === avoid) idx = (idx + 1) % SPINE_COLORS.length;
+  return SPINE_COLORS[idx];
+}
+
+// Vertical titles wrap into ~3 columns; truncate with an ellipsis past that.
+function truncateSpine(name, heightPx) {
+  const rows = Math.floor((heightPx - 26) / 13); // 10px font × 1.3 line-height
+  const budget = Math.max(4, rows * 3);
+  return name.length > budget ? `${name.slice(0, budget - 1)}…` : name;
+}
+
+async function renderShelf() {
+  shelfGrid.innerHTML = '';
+  let recents = [];
+  try {
+    recents = await invoke('list_recent_documents');
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+  shelfEmpty.hidden = recents.length > 0;
+  let prevColor = null;
+  for (const d of recents) {
+    const book = document.createElement('button');
+    book.className = 'book' + (d.exists ? '' : ' missing');
+    const color = spineColor(d.id, prevColor);
+    prevColor = color;
+    book.style.setProperty('--spine-color', color);
+    // mockup heights vary 142–168px per book; derive deterministically
+    let h = 0;
+    for (const c of d.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const heightPx = 142 + (h % 27);
+    book.style.height = `${heightPx}px`;
+    book.title = d.exists ? d.path : `${d.path} (file not found — moved or deleted)`;
+
+    const name = d.fileName.replace(/\.pdf$/i, '');
+    const title = document.createElement('span');
+    title.className = 'spine-title px';
+    title.textContent = truncateSpine(name, heightPx);
+
+    const prog = document.createElement('span');
+    prog.className = 'prog';
+    const bar = document.createElement('i');
+    bar.style.width = `${Math.round(((d.lastPage + 1) / d.pageCount) * 100)}%`;
+    prog.appendChild(bar);
+
+    book.append(title, prog);
+    if (d.bookmarkCount > 0) {
+      const tab = document.createElement('span');
+      tab.className = 'bm-tab';
+      if (d.bookmarkColor) tab.style.background = `var(--${d.bookmarkColor})`;
+      tab.title = `${d.bookmarkCount} bookmark${d.bookmarkCount > 1 ? 's' : ''}`;
+      book.appendChild(tab);
+    }
+    book.addEventListener('click', () => openPath(d.path));
+    shelfGrid.appendChild(book);
+  }
+  // Mockup's "+" tile — the shelf's own open affordance.
+  const add = document.createElement('button');
+  add.className = 'addbook';
+  add.textContent = '+';
+  add.title = 'Open PDF…';
+  add.addEventListener('click', () => openBtn.click());
+  shelfGrid.appendChild(add);
+}
+
+// --- Scene: rain (motion-aware) + lamp ---
+
+for (let i = 0; i < 22; i++) {
+  // mockup CSS targets bare spans inside .rain
+  const drop = document.createElement('span');
+  // deterministic pseudo-random layout so the scene is stable
+  drop.style.left = `${(i * 47.3) % 100}%`;
+  drop.style.animationDelay = `${(i * 137) % 900}ms`;
+  drop.style.animationDuration = `${750 + ((i * 211) % 400)}ms`;
+  rain.appendChild(drop);
+}
+
+function applyLamp(on) {
+  lamp.classList.toggle('lampoff', !on);
+  document.getElementById('scene').classList.toggle('lampoff', !on);
+}
+
+lamp.addEventListener('click', () => {
+  const on = lamp.classList.contains('lampoff');
+  applyLamp(on);
+  invoke('set_setting', { key: 'lamp', value: on ? '1' : '0' }).catch(() => {});
+});
+
+sampleBookBtn.addEventListener('click', () => openPath(null));
+
+// --- Settings modal ---
+
+function refreshSettingsModal() {
+  const theme = document.documentElement.dataset.theme;
+  document.getElementById('set-theme-dark').classList.toggle('selected', theme === 'dark');
+  document.getElementById('set-theme-light').classList.toggle('selected', theme === 'light');
+  for (const m of ['full', 'reduced', 'off']) {
+    document.getElementById(`set-motion-${m}`).classList.toggle('selected', m === motionMode);
+  }
+}
+
+settingsBtn.addEventListener('click', () => {
+  refreshSettingsModal();
+  settingsModal.hidden = false;
+});
+settingsClose.addEventListener('click', () => {
+  settingsModal.hidden = true;
+});
+settingsModal.addEventListener('mousedown', (e) => {
+  if (e.target === settingsModal) settingsModal.hidden = true;
+});
 
 async function openPath(path, password = null) {
   statusEl.textContent = 'Opening…';
@@ -519,6 +695,7 @@ pwCancel.addEventListener('click', () => {
 });
 
 async function applyDoc() {
+  showReader();
   docTitle.textContent = doc.fileName;
   const s = doc.state;
   zoomMode = s ? s.zoomMode : 'fitPage';
@@ -706,6 +883,7 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'Escape':
       if (!drawer.hidden) drawer.hidden = true;
+      else if (!settingsModal.hidden) settingsModal.hidden = true;
       break;
   }
 });
@@ -754,36 +932,45 @@ window.addEventListener('resize', () => {
 
 // --- Titlebar settings ---
 
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  invoke('set_setting', { key: 'theme', value: theme }).catch(() => {});
+}
+
 themeToggle.addEventListener('click', () => {
-  const root = document.documentElement;
-  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-  invoke('set_setting', { key: 'theme', value: root.dataset.theme }).catch(() => {});
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 });
+document.getElementById('set-theme-dark').addEventListener('click', () => applyTheme('dark'));
+document.getElementById('set-theme-light').addEventListener('click', () => applyTheme('light'));
 
 const MOTION_MODES = ['full', 'reduced', 'off'];
 const MOTION_LABELS = { full: 'FULL', reduced: 'RED', off: 'OFF' };
+
+function applyMotion(mode) {
+  motionMode = mode;
+  document.documentElement.dataset.motion = mode;
+  motionToggle.textContent = MOTION_LABELS[mode];
+  invoke('set_setting', { key: 'motion', value: mode }).catch(() => {});
+}
+
 motionToggle.addEventListener('click', () => {
-  motionMode = MOTION_MODES[(MOTION_MODES.indexOf(motionMode) + 1) % MOTION_MODES.length];
-  document.documentElement.dataset.motion = motionMode;
-  motionToggle.textContent = MOTION_LABELS[motionMode];
-  invoke('set_setting', { key: 'motion', value: motionMode }).catch(() => {});
+  applyMotion(MOTION_MODES[(MOTION_MODES.indexOf(motionMode) + 1) % MOTION_MODES.length]);
 });
+for (const m of MOTION_MODES) {
+  document.getElementById(`set-motion-${m}`).addEventListener('click', () => applyMotion(m));
+}
 
 async function boot() {
   const theme = await invoke('get_setting', { key: 'theme' }).catch(() => null);
   if (theme) document.documentElement.dataset.theme = theme;
   const motion = await invoke('get_setting', { key: 'motion' }).catch(() => null);
-  motionMode =
+  applyMotion(
     motion ||
-    (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full');
-  document.documentElement.dataset.motion = motionMode;
-  motionToggle.textContent = MOTION_LABELS[motionMode];
-  try {
-    doc = await invoke('open_document', { path: null, password: null });
-    applyDoc();
-  } catch (err) {
-    statusEl.textContent = String(err);
-  }
+      (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full'),
+  );
+  const lampOn = await invoke('get_setting', { key: 'lamp' }).catch(() => null);
+  applyLamp(lampOn !== '0'); // lamp defaults to on (mockup parity)
+  showShelf();
 }
 
 boot();

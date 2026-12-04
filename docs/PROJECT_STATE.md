@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M3 highlights & bookmarks (PR #19).
+Last updated: M4 shelf & polish merged (PR #20); starting M5 hardening.
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M3 highlights & bookmarks complete
+## 3. Status: M4 shelf & polish complete
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -71,15 +71,27 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   drawer (jump, remove, color cycle, label edit, auto-caption from page
   text). Highlight prev/next navigation deliberately deferred. Gate passed:
   user-verified.
+- **M4 — Shelf & polish** (PR #20): app boots to a bookshelf (recents
+  from the documents table: pastel spines, vertical pixel titles with `…`
+  truncation, glowing progress strips, bookmark-color tabs, "+" tile),
+  mockup scene ported 1:1 (window + moon + stepped rain, lamp dims the whole
+  scene, caption, desk), floating chamfered auto-hiding footer (2.5 s),
+  settings modal (theme/motion), pixel-heart logo doubles as back-to-shelf.
+  App-side screenshot harness: `tools/preview-shelf.html` +
+  `tools/flip-test/preview.js` / `shot-mockup.js`. Gate: user-verified
+  side-by-side against the mockup; zero network verified statically.
 
 ### Next step
-**M4 — Shelf & polish** (branch `feature/m4-shelf-polish`):
-bookshelf view (spines + progress strips from the documents table, replaces
-auto-opening the dev book), rainy window scene honoring the motion setting,
-settings screen, design review against `docs/research.md` §3.
-Gate: all MVP criteria incl. 6 (zero network).
+**M5 — Hardening & release** (branch `feature/m5-hardening`):
+installer (PDFium bundled via `bundle.resources`), crash handling, perf
+pass, accessibility pass (focus states, contrast).
+Gate: clean install on a fresh Windows VM; dogfood one full book.
 
-Then per roadmap: M5 hardening/release.
+Then: **M6 — Page-turn animation port** (user-scheduled, decided alongside
+M4 landing): bring the mockup's turn physics into the app — vendored
+StPageFlip fork (`mockup/vendor/page-flip.js`) landscape-spread book view
++ the custom drag-follow slide for one-page view (~100 lines, per §4).
+Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
 
@@ -200,10 +212,8 @@ Then per roadmap: M5 hardening/release.
 
 ## 8. Requested features (user, not yet scheduled)
 
-- **Page-number input** (click "PG 58" → type → jump). Small; planned as a
-  standalone PR right after M2 lands, before M3.
 - **Multiple reader windows (up to 5).** Undecided design: separate OS
   processes already work (shared SQLite is safe, engine state is
   per-process) vs. multiple webview windows in one process (shared cache,
-  but window-scoped commands need a window→document map). Candidate for M4
-  (shelf interactions) or later; decide when the shelf exists.
+  but window-scoped commands need a window→document map). The shelf now
+  exists (M4), so this is decidable — candidate for M6 or later.

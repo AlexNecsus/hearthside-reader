@@ -1,7 +1,7 @@
 use tauri::ipc::Response;
 use tauri::State;
 
-use crate::engine::{Bookmark, DocInfo, EngineState, Highlight, TextPageInfo, ZoomMode};
+use crate::engine::{Bookmark, DocInfo, EngineState, Highlight, RecentDocInfo, TextPageInfo, ZoomMode};
 
 // Commands are async so PDFium/SQLite work runs on the async runtime's
 // worker threads — never on the webview's UI thread (MVP criterion 3).
@@ -129,4 +129,12 @@ pub async fn remove_highlight(
 #[tauri::command]
 pub async fn list_highlights(state: State<'_, EngineState>) -> Result<Vec<Highlight>, String> {
     state.list_highlights()
+}
+
+/// Recent documents for the shelf view (most recently opened first).
+#[tauri::command]
+pub async fn list_recent_documents(
+    state: State<'_, EngineState>,
+) -> Result<Vec<RecentDocInfo>, String> {
+    state.list_recent_documents()
 }
