@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: after M4 shelf & polish (PR pending).
+Last updated: M4 shelf & polish merged (PR #20); starting M5 hardening.
 
 ---
 
@@ -71,7 +71,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   drawer (jump, remove, color cycle, label edit, auto-caption from page
   text). Highlight prev/next navigation deliberately deferred. Gate passed:
   user-verified.
-- **M4 — Shelf & polish** (PR pending): app boots to a bookshelf (recents
+- **M4 — Shelf & polish** (PR #20): app boots to a bookshelf (recents
   from the documents table: pastel spines, vertical pixel titles with `…`
   truncation, glowing progress strips, bookmark-color tabs, "+" tile),
   mockup scene ported 1:1 (window + moon + stepped rain, lamp dims the whole
@@ -87,6 +87,10 @@ installer (PDFium bundled via `bundle.resources`), crash handling, perf
 pass, accessibility pass (focus states, contrast).
 Gate: clean install on a fresh Windows VM; dogfood one full book.
 
+Then: **M6 — Page-turn animation port** (user-scheduled, decided alongside
+M4 landing): bring the mockup's turn physics into the app — vendored
+StPageFlip fork (`mockup/vendor/page-flip.js`) landscape-spread book view
++ the custom drag-follow slide for one-page view (~100 lines, per §4).
 Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
@@ -208,10 +212,8 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 8. Requested features (user, not yet scheduled)
 
-- **Page-number input** (click "PG 58" → type → jump). Small; planned as a
-  standalone PR right after M2 lands, before M3.
 - **Multiple reader windows (up to 5).** Undecided design: separate OS
   processes already work (shared SQLite is safe, engine state is
   per-process) vs. multiple webview windows in one process (shared cache,
-  but window-scoped commands need a window→document map). Candidate for M4
-  (shelf interactions) or later; decide when the shelf exists.
+  but window-scoped commands need a window→document map). The shelf now
+  exists (M4), so this is decidable — candidate for M6 or later.
