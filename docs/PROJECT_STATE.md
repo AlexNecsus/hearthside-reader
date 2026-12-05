@@ -138,8 +138,19 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 - **PDFium DLL is not committed.** `tools/fetch-pdfium.sh` fetches the pinned
   bblanchon release into the gitignored `src-tauri/pdfium/`. Engine lookup
   order: `<exe dir>/pdfium/` (release bundle resource) → `src-tauri/pdfium/`
-  (dev). Release bundling is declared in `tauri.conf.json` `bundle.resources`
-  but untested until M5.
+  (dev).
+- **`bundle.resources` map values are full destination FILE paths, not
+  directories.** `"pdfium/pdfium.dll": "pdfium/"` (trailing slash) treats
+  both files as a target literally named `pdfium`: the build script copies
+  both OVER each other into `target/release/pdfium` (one clobbers the
+  other), WiX fails with ICE30 "installed by two different components", and
+  NSIS would have silently clobbered likewise. Once the config is fixed,
+  that stray FILE makes the next build fail with
+  `os error 183` (create_dir_all on a path occupied by a file) — delete
+  `target/release/pdfium` to recover. Correct form:
+  `"pdfium/pdfium.dll": "pdfium/pdfium.dll"` (verified in tauri-bundler
+  msi/mod.rs + nsis/mod.rs: Name = target's `file_name()`, dirs = target's
+  parent components).
 - **Raw byte IPC:** return `tauri::ipc::Response` from a command and the JS
   side gets bytes directly (`new Blob([bytes])`) — no base64/JSON overhead.
 - **Sync commands run on the main thread.** Heavy work (render, SQLite) must
