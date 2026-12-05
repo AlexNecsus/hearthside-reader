@@ -139,6 +139,13 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   bblanchon release into the gitignored `src-tauri/pdfium/`. Engine lookup
   order: `<exe dir>/pdfium/` (release bundle resource) → `src-tauri/pdfium/`
   (dev).
+- **Smoke-test kills:** Git Bash `kill` does not reliably terminate the
+  Windows GUI app — a surviving `hearthside.exe` holds `target/release/`
+  files open and the next build fails with `os error 32`. Use
+  `taskkill //PID //F` (and check `tasklist`) instead. And boot smoke
+  tests are not enough: the release app once booted to a perfect shelf
+  while every page render was broken (raw-byte IPC, below) — smoke tests
+  must open a document and render a page.
 - **`bundle.resources` map values are full destination FILE paths, not
   directories.** `"pdfium/pdfium.dll": "pdfium/"` (trailing slash) treats
   both files as a target literally named `pdfium`: the build script copies
@@ -151,8 +158,21 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   `"pdfium/pdfium.dll": "pdfium/pdfium.dll"` (verified in tauri-bundler
   msi/mod.rs + nsis/mod.rs: Name = target's `file_name()`, dirs = target's
   parent components).
-- **Raw byte IPC:** return `tauri::ipc::Response` from a command and the JS
-  side gets bytes directly (`new Blob([bytes])`) — no base64/JSON overhead.
+- **Raw byte IPC is bytes-direct only in dev.** On the brownfield
+  (postMessage JSON) channel that release builds use, a command returning
+  `tauri::ipc::Response` reaches JS as a plain number Array —
+  `new Blob([bytes])` stringifies it into ASCII digits and the page image
+  never decodes (0×0, no console error; every render silently broken
+  while boot looks fine). Wrap first: `new Blob([new Uint8Array(bytes)])`
+  — a harmless copy when bytes do arrive raw. This was the
+  user-reported "pages not loading" bug (M5).
+- **WebView2 remote debugging can drive the release app.** Launch with
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+  and Puppeteer connects at `http://127.0.0.1:9222` (browserURL): click
+  shelf books, read DOM state (e.g. `img.naturalWidth`), screenshot the
+  live window, and call `window.__TAURI__.core.invoke` from
+  page.evaluate to probe the whole IPC→blob→decode chain without UI
+  automation.
 - **Sync commands run on the main thread.** Heavy work (render, SQLite) must
   be in `async fn` commands, which run on the async runtime's worker threads.
 - **Debug-profile dependency code is slow.** The `image`/PNG encode path in

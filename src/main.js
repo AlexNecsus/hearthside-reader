@@ -96,7 +96,10 @@ async function showPage(index) {
     const scale = cssScale() * (window.devicePixelRatio || 1);
     const bytes = await invoke('render_page', { index: pageIndex, scale });
     if (my !== requestId) return; // superseded by a newer request
-    const blob = new Blob([bytes], { type: 'image/png' });
+    // Raw IPC payloads arrive as a plain number Array on the brownfield
+    // (postMessage) channel used by release builds — Blob() would stringify
+    // it. Uint8Array() coercion is a no-op copy when bytes arrive raw (dev).
+    const blob = new Blob([new Uint8Array(bytes)], { type: 'image/png' });
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(blob);
     const css = cssScale();
