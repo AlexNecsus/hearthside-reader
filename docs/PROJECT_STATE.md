@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M5 complete (PR #21 open); multi-window + moon (PR #22 open); M6 book view implemented (PR #23 open).
+Last updated: v1.0.0 cut — version bumped, installers built, PRs #21/#22/#23 landing.
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M5 complete (PR #21 open); multi-window+moon (PR #22 open); M6 book view (PR #23 open)
+## 3. Status: v1.0.0
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -123,8 +123,8 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   stage-2 follow-up (they stay one-page-mode-only for now).
 
 ### Next step
-**M6 gate** (user): try the flip feel in a real book; then merge
-`feature/m6-book-view` (PR #23).
+**v1.0.0 shipped.** Remaining verification: clean install on a fresh
+Windows VM from the bundles; dogfood one full book.
 Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
