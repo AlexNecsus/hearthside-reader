@@ -87,6 +87,7 @@ const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
 const BM_COLORS = ['lavender', 'teal', 'sage', 'rose'];
 
 function cssScale() {
+  if (zoomMode === 'custom') return clampZoom(zoomScale);
   const pad = 48;
   const rect = stage.getBoundingClientRect();
   const availW = Math.max(rect.width - pad * 2, 50);
@@ -877,7 +878,9 @@ function persistState() {
 
 // ============ BOOK VIEW (StPageFlip two-page spread, mockup port) ============
 
-const flipMs = () => (motionMode === 'full' ? 700 : motionMode === 'reduced' ? 200 : 1);
+// longer turning time = floaty, light-page feel (user feedback: 700 ms
+// snapped like a heavy page; partial drags scale proportionally)
+const flipMs = () => (motionMode === 'full' ? 1100 : motionMode === 'reduced' ? 400 : 1);
 
 function buildFlipbook(startIdx) {
   if (!doc || viewMode !== 'spread') return;
@@ -1132,25 +1135,29 @@ function spInit() {
 }
 
 async function spRender(el, index) {
+  const img = el.querySelector('img');
   const scale = cssScale() * (window.devicePixelRatio || 1);
   try {
     const bytes = await invoke('render_page', { index, scale });
-    const img = el.querySelector('img');
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
     if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
     img.dataset.url = url;
+    img.onload = () => { img.style.visibility = ''; };
     img.src = url;
   } catch (err) {
     statusEl.textContent = String(err);
+    img.style.visibility = '';
   }
 }
 
 function spPrepare(dir, target) {
-  spRender(sp.nxt, target);
   sp.nxt.hidden = false;
   sp.nxt.style.transition = 'none';
   sp.nxt.style.transform = `translateX(${dir > 0 ? 100 : -100}%)`;
   sp.nxt.getBoundingClientRect(); // force reflow so the transition runs
+  // blank paper until the render lands — no stale-image flicker
+  sp.nxt.querySelector('img').style.visibility = 'hidden';
+  return spRender(sp.nxt, target);
 }
 
 function spFinalize() {
@@ -1164,7 +1171,7 @@ function spFinalize() {
   sp.anim = false;
 }
 
-function doSlide(dir, target) {
+async function doSlide(dir, target) {
   if (!doc || viewMode !== 'single' || !sp || sp.anim) return;
   target = Math.max(0, Math.min(doc.pageCount - 1, target));
   if (target === pageIndex) return;
@@ -1173,7 +1180,9 @@ function doSlide(dir, target) {
   sp.anim = true;
   ribbon.hidden = true; // ribbon re-appears on the target page via showPage
   textHost.hidden = hlHost.hidden = true;
-  spPrepare(dir, target);
+  // wait for the target render so the incoming page moves with content,
+  // not as blank paper popping in mid-slide
+  await spPrepare(dir, target);
   sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ease-out`;
   sp.cur.style.transform = `translateX(${dir > 0 ? -100 : 100}%)`;
   sp.nxt.style.transform = 'translateX(0)';
