@@ -118,6 +118,11 @@ async function showPage(index) {
     objectUrl = URL.createObjectURL(blob);
     const css = cssScale();
     img.src = objectUrl;
+    // img keeps showing the OLD frame until the new blob decodes — without
+    // awaiting decode, slide finalization swaps in a stale frame for a
+    // beat (the "millisecond of previous page" flicker). decode() resolves
+    // once pixels are ready; errors fall through to the status line.
+    try { await img.decode(); } catch { /* decode failures surface via status */ }
     // the wrap owns the page size; the img fills it (slide stage)
     pageWrap.style.width = `${Math.round(doc.pageWidth * css)}px`;
     pageWrap.style.height = `${Math.round(doc.pageHeight * css)}px`;
