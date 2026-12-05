@@ -58,6 +58,11 @@ let doc = null; // DocInfo from the backend
 let pageIndex = 0;
 let zoomMode = 'fitPage'; // 'fitPage' | 'fitWidth' | 'custom'
 let zoomScale = 1.0; // custom-mode CSS scale
+let viewMode = 'single'; // 'single' | 'spread' — global app setting
+let pageFlip = null; // St.PageFlip instance in spread mode
+let pageEls = []; // spread .fpage divs, lazily filled around the spread
+let sp = null; // one-page slide state { cur, nxt, anim }
+let spGrab = null; // active slide-drag gesture
 let objectUrl = null;
 let requestId = 0; // stale-response guard: latest request wins
 let textRequestId = 0;
@@ -68,6 +73,13 @@ let bookmarks = new Map(); // page -> { color, label, caption }
 let highlights = []; // [{ id, page, color, quads, text }]
 let pendingHighlightId = null; // highlight awaiting remove confirmation
 let motionMode = 'full'; // 'full' | 'reduced' | 'off'
+
+const paperwrap = document.getElementById('paperwrap');
+const flipHost = document.getElementById('flipbook');
+const flipRibbon = document.getElementById('flip-ribbon');
+const viewToggle = document.getElementById('view-toggle');
+const spA = document.getElementById('sp-a');
+const spB = document.getElementById('sp-b');
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4.0;
@@ -80,7 +92,9 @@ function cssScale() {
   const rect = stage.getBoundingClientRect();
   const availW = Math.max(rect.width - pad * 2, 50);
   const availH = Math.max(rect.height - pad * 2, 50);
-  const fitW = availW / doc.pageWidth;
+  // spread fits a whole two-page spread into the available width
+  const pagesWide = viewMode === 'spread' ? 2 : 1;
+  const fitW = availW / (doc.pageWidth * pagesWide);
   const fitH = availH / doc.pageHeight;
   return zoomMode === 'fitWidth' ? fitW : Math.min(fitW, fitH);
 }
@@ -104,8 +118,14 @@ async function showPage(index) {
     objectUrl = URL.createObjectURL(blob);
     const css = cssScale();
     img.src = objectUrl;
-    img.style.width = `${Math.round(doc.pageWidth * css)}px`;
-    img.style.height = `${Math.round(doc.pageHeight * css)}px`;
+    // img keeps showing the OLD frame until the new blob decodes — without
+    // awaiting decode, slide finalization swaps in a stale frame for a
+    // beat (the "millisecond of previous page" flicker). decode() resolves
+    // once pixels are ready; errors fall through to the status line.
+    try { await img.decode(); } catch { /* decode failures surface via status */ }
+    // the wrap owns the page size; the img fills it (slide stage)
+    pageWrap.style.width = `${Math.round(doc.pageWidth * css)}px`;
+    pageWrap.style.height = `${Math.round(doc.pageHeight * css)}px`;
     pageWrap.hidden = false;
     statusEl.textContent = '';
     updateChrome();
@@ -114,6 +134,7 @@ async function showPage(index) {
     hideSelPopup();
     hideHlPopup();
     loadTextLayer(pageIndex);
+    spPrefetch();
   } catch (err) {
     if (my === requestId) statusEl.textContent = String(err);
   }
@@ -396,7 +417,7 @@ bmToggle.addEventListener('click', async () => {
   try {
     await invoke('toggle_bookmark', { page: pageIndex });
     await refreshBookmarks();
-    updateRibbon(true);
+    refreshRibbon(true);
     renderDrawer();
   } catch (err) {
     statusEl.textContent = String(err);
@@ -431,7 +452,7 @@ function renderDrawer() {
       const next = BM_COLORS[(BM_COLORS.indexOf(bm.color) + 1) % BM_COLORS.length];
       await invoke('set_bookmark_color', { page: bm.page, color: next });
       await refreshBookmarks();
-      updateRibbon(false);
+      refreshRibbon(false);
       renderDrawer();
     });
 
@@ -474,11 +495,11 @@ function renderDrawer() {
       e.stopPropagation();
       await invoke('toggle_bookmark', { page: bm.page });
       await refreshBookmarks();
-      updateRibbon(false);
+      refreshRibbon(false);
       renderDrawer();
     });
 
-    entry.addEventListener('click', () => showPage(bm.page));
+    entry.addEventListener('click', () => gotoPageAnimated(bm.page));
 
     entry.append(chip, pg, cap, del);
     drawerList.appendChild(entry);
@@ -718,7 +739,8 @@ async function applyDoc() {
       renderHighlights();
     })
     .catch(() => {});
-  showPage(s ? s.lastPage : 0);
+  pageIndex = s ? s.lastPage : 0;
+  mountCurrentView();
 }
 
 dismissNoticeBtn.addEventListener('click', () => {
@@ -752,8 +774,8 @@ listen('tauri://drag-drop', (e) => {
 
 // --- Navigation ---
 
-prevBtn.addEventListener('click', () => showPage(pageIndex - 1));
-nextBtn.addEventListener('click', () => showPage(pageIndex + 1));
+prevBtn.addEventListener('click', () => navStep(-1));
+nextBtn.addEventListener('click', () => navStep(1));
 
 // Click the page indicator to type a page number directly (total stays).
 pgIndicator.addEventListener('click', () => {
@@ -772,7 +794,8 @@ function commitPageInput() {
   pgEdit.hidden = true;
   pgIndicator.hidden = false;
   if (doc && Number.isFinite(n) && n >= 1 && n <= doc.pageCount) {
-    showPage(n - 1);
+    if (viewMode === 'spread') gotoPageAnimated(n - 1);
+    else showPage(n - 1);
   }
 }
 
@@ -804,7 +827,7 @@ function commitZoomInput() {
   if (doc && Number.isFinite(n)) {
     zoomMode = 'custom';
     zoomScale = clampZoom(n / 100);
-    showPage(pageIndex);
+    renderCurrentPage();
   }
 }
 
@@ -822,11 +845,11 @@ zoomOutBtn.addEventListener('click', () => zoomBy(1 / 1.25));
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
 fitWidthBtn.addEventListener('click', () => {
   zoomMode = 'fitWidth';
-  showPage(pageIndex);
+  renderCurrentPage();
 });
 fitPageBtn.addEventListener('click', () => {
   zoomMode = 'fitPage';
-  showPage(pageIndex);
+  renderCurrentPage();
 });
 
 function zoomBy(factor) {
@@ -836,14 +859,22 @@ function zoomBy(factor) {
     zoomMode = 'custom';
   }
   zoomScale = clampZoom(zoomScale * factor);
-  showPage(pageIndex);
+  renderCurrentPage();
 }
 
 function updateChrome() {
-  pgIndicator.textContent = `PG ${pageIndex + 1} / ${doc.pageCount}`;
-  prevBtn.disabled = pageIndex === 0;
-  nextBtn.disabled = pageIndex === doc.pageCount - 1;
+  if (!doc) return;
+  if (viewMode === 'spread') {
+    pgIndicator.textContent = `PG ${pageIndex + 1}–${Math.min(pageIndex + 2, doc.pageCount)} / ${doc.pageCount}`;
+    prevBtn.disabled = pageIndex <= 0;
+    nextBtn.disabled = pageIndex + 2 > doc.pageCount - 1;
+  } else {
+    pgIndicator.textContent = `PG ${pageIndex + 1} / ${doc.pageCount}`;
+    prevBtn.disabled = pageIndex === 0;
+    nextBtn.disabled = pageIndex === doc.pageCount - 1;
+  }
   zoomPct.textContent = `${Math.round(cssScale() * 100)}%`;
+  viewToggle.textContent = viewMode === 'spread' ? '2PG' : '1PG';
 }
 
 // Write-through persistence: a 1-row UPDATE per turn is cheap (no debounce).
@@ -851,25 +882,426 @@ function persistState() {
   invoke('set_reading_state', { page: pageIndex, zoomMode, zoomScale }).catch(() => {});
 }
 
+// ============ BOOK VIEW (StPageFlip two-page spread, mockup port) ============
+
+// longer turning time = floaty, light-page feel (user feedback: 700 ms
+// snapped like a heavy page; partial drags scale proportionally)
+const flipMs = () => (motionMode === 'full' ? 1100 : motionMode === 'reduced' ? 400 : 1);
+
+function buildFlipbook(startIdx) {
+  if (!doc || viewMode !== 'spread') return;
+  // align to the left (even) page of the spread containing the target —
+  // the engine's startPage does this internally, but our chrome state
+  // (indicator, ribbon, bookmark toggle) needs to match the same spread
+  startIdx -= startIdx % 2;
+  pageIndex = startIdx;
+  if (pageFlip) {
+    try { pageFlip.destroy(); } catch (e) { /* destroy() throws on empty host */ }
+    pageFlip = null;
+    // destroy() removes the host element itself — put it back
+    if (!document.contains(flipHost)) paperwrap.insertBefore(flipHost, flipRibbon);
+  }
+  flipHost.innerHTML = '';
+  // the library leaves min-width/min-height on the host after destroy
+  flipHost.style.minWidth = flipHost.style.minHeight = flipHost.style.maxWidth = '';
+  const scale = cssScale();
+  const pageW = Math.round(doc.pageWidth * scale);
+  const pageH = Math.round(doc.pageHeight * scale);
+  // host pinned to exactly 2 page widths — wider silently degrades to portrait
+  flipHost.style.width = `${pageW * 2}px`;
+  flipHost.style.height = `${pageH}px`;
+  pageEls = [];
+  for (let i = 0; i < doc.pageCount; i++) {
+    const d = document.createElement('div');
+    d.className = 'fpage';
+    flipHost.appendChild(d);
+    pageEls.push(d);
+  }
+  pageFlip = new St.PageFlip(flipHost, {
+    width: pageW,
+    height: pageH,
+    size: 'fixed',
+    usePortrait: false,
+    singlePage: false,
+    showCover: false,
+    drawShadow: true,
+    maxShadowOpacity: 0.35,
+    flippingTime: flipMs(),
+    swipeDistance: 20,
+    showPageCorners: false,
+    disableFlipByClick: false, // required — flipPrev() silently no-ops otherwise
+    clickEventForward: true,
+    useMouseEvents: true,
+    mobileScrollSupport: false,
+    autoSize: false,
+    startPage: startIdx,
+  });
+  pageFlip.loadFromHTML(flipHost.querySelectorAll('.fpage'));
+  pageFlip.on('flip', syncBookFromEngine);
+  pageFlip.on('changeState', (s) => {
+    fillAround(pageFlip.getCurrentPageIndex());
+    if (s.data !== 'read') foldBookRibbon();
+  });
+  fillAround(startIdx);
+  updateChrome();
+  updateBookRibbon(false);
+}
+
+// Lazy render: each .fpage gets its blob-img only within ±3 of the current
+// spread; farther pages are pruned so decoded blobs don't pile up.
+async function renderBookPage(i) {
+  if (!doc || i < 0 || i >= doc.pageCount) return;
+  const el = pageEls[i];
+  if (!el || el.dataset.filled) return;
+  el.dataset.filled = '1';
+  const scale = cssScale() * (window.devicePixelRatio || 1);
+  try {
+    const bytes = await invoke('render_page', { index: i, scale });
+    // host rebuilt or page pruned while the render was in flight
+    if (!pageFlip || !el.dataset.filled || el.dataset.pruned) return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const img = document.createElement('img');
+    img.className = 'fpage-img';
+    img.alt = `Page ${i + 1}`;
+    img.dataset.url = url;
+    img.src = url;
+    el.replaceChildren(img);
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+}
+
+function fillAround(center) {
+  for (let i = center - 3; i <= center + 3; i++) renderBookPage(i);
+  pruneAround(center);
+}
+
+function pruneAround(center) {
+  pageEls.forEach((el, i) => {
+    if (Math.abs(i - center) > 3 && el.dataset.filled) {
+      const img = el.querySelector('img');
+      if (img?.dataset.url) URL.revokeObjectURL(img.dataset.url);
+      delete el.dataset.filled;
+      el.dataset.pruned = '1';
+      el.replaceChildren();
+    } else if (el.dataset.pruned) {
+      delete el.dataset.pruned;
+    }
+  });
+}
+
+function syncBookFromEngine() {
+  if (!pageFlip) return;
+  pageIndex = pageFlip.getCurrentPageIndex();
+  persistState();
+  fillAround(pageIndex);
+  updateChrome();
+  updateBookRibbon(false);
+}
+
+// Ribbon in spread mode: sits on whichever visible page is bookmarked —
+// right page by default, left page offset by half the host width.
+function updateBookRibbon(animate) {
+  const bmPage = [pageIndex, pageIndex + 1].find((p) => bookmarks.has(p));
+  const bm = bmPage != null ? bookmarks.get(bmPage) : null;
+  const wasVisible = !flipRibbon.hidden;
+  if (bm) {
+    flipRibbon.dataset.color = bm.color;
+    const off = Math.round(24 * cssScale());
+    flipRibbon.style.right = bmPage === pageIndex ? `calc(50% + ${off}px)` : `${off}px`;
+    flipRibbon.hidden = false;
+    if (animate && !wasVisible) {
+      flipRibbon.classList.remove('place');
+      void flipRibbon.offsetWidth; // restart animation
+      flipRibbon.classList.add('place');
+    }
+  } else if (wasVisible) {
+    flipRibbon.hidden = true;
+  }
+  bmToggle.classList.toggle('bookmarked', Boolean(bm));
+}
+
+// fold the ribbon away while pages are turning; syncBookFromEngine restores
+function foldBookRibbon() {
+  flipRibbon.hidden = true;
+}
+
+function refreshRibbon(animate) {
+  if (viewMode === 'spread') updateBookRibbon(animate);
+  else updateRibbon(animate);
+}
+
+// --- View switching (one-page slide ↔ two-page spread) ---
+
+function setViewMode(mode) {
+  if (!doc || mode === viewMode) return;
+  viewMode = mode;
+  invoke('set_setting', { key: 'viewMode', value: mode }).catch(() => {});
+  if (mode === 'spread') {
+    pageWrap.hidden = true;
+    notice.hidden = true; // scanned notice is a one-page-mode concern
+    ribbon.hidden = true;
+    paperwrap.hidden = false;
+    buildFlipbook(pageIndex);
+  } else {
+    paperwrap.hidden = true;
+    showPage(pageIndex);
+  }
+  updateChrome();
+}
+
+viewToggle.addEventListener('click', () => {
+  setViewMode(viewMode === 'spread' ? 'single' : 'spread');
+});
+
+// Mount whichever view is active for the current document position.
+function mountCurrentView() {
+  if (viewMode === 'spread') {
+    pageWrap.hidden = true;
+    paperwrap.hidden = false;
+    buildFlipbook(pageIndex);
+  } else {
+    paperwrap.hidden = true;
+    showPage(pageIndex);
+  }
+}
+
+// Re-render/redisplay the current position (zoom, fit, resize changes).
+function renderCurrentPage() {
+  if (!doc) return;
+  if (viewMode === 'spread') buildFlipbook(pageIndex);
+  else showPage(pageIndex);
+}
+
+// --- Shared navigation ---
+
+function navStep(dir) {
+  if (!doc) return;
+  if (viewMode === 'spread') {
+    if (!pageFlip) return;
+    dir > 0 ? pageFlip.flipNext() : pageFlip.flipPrev();
+  } else {
+    doSlide(dir, pageIndex + dir);
+  }
+}
+
+function navHome() {
+  if (!doc) return;
+  if (viewMode === 'spread') {
+    if (!pageFlip) return;
+    pageFlip.turnToPage(0);
+    syncBookFromEngine();
+  } else {
+    doSlide(-1, 0);
+  }
+}
+
+function navEnd() {
+  if (!doc) return;
+  const last = doc.pageCount - 1;
+  if (viewMode === 'spread') {
+    if (!pageFlip) return;
+    pageFlip.turnToPage(last - (last % 2));
+    syncBookFromEngine();
+  } else {
+    doSlide(1, last);
+  }
+}
+
+// Bookmark/drawer/page-input jumps: riffle in spread (fast, adaptive speed),
+// quick slide in one-page mode (mockup gotoPageAnimated port).
+function gotoPageAnimated(targetIdx) {
+  if (!doc) return;
+  targetIdx = Math.max(0, Math.min(doc.pageCount - 1, targetIdx));
+  if (viewMode === 'spread') {
+    if (!pageFlip) return;
+    const cur = pageFlip.getCurrentPageIndex();
+    if (targetIdx === cur) { syncBookFromEngine(); return; }
+    if (motionMode === 'off') { pageFlip.turnToPage(targetIdx); syncBookFromEngine(); return; }
+    const sheets = Math.max(1, Math.ceil(Math.abs(targetIdx - cur) / 2));
+    const per = Math.max(70, Math.min(180, Math.round(900 / sheets)));
+    const st = pageFlip.getSettings();
+    const orig = st.flippingTime;
+    st.flippingTime = per;
+    let restored = false;
+    const restore = (s) => {
+      if (s.data === 'read' && !restored) { restored = true; st.flippingTime = orig; }
+    };
+    pageFlip.on('changeState', restore);
+    pageFlip.flip(targetIdx, 'top');
+  } else {
+    doSlide(targetIdx > pageIndex ? 1 : -1, targetIdx);
+  }
+}
+
+// --- One-page drag-follow slide (mockup port) ---
+
+function spInit() {
+  sp = { cur: spA, nxt: spB, anim: false };
+}
+
+async function spRender(el, index) {
+  const img = el.querySelector('img');
+  const scale = cssScale() * (window.devicePixelRatio || 1);
+  try {
+    const bytes = await invoke('render_page', { index, scale });
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+    img.dataset.url = url;
+    img.onload = () => { img.style.visibility = ''; };
+    img.src = url;
+    el.dataset.page = String(index); // marks this slot's content for reuse
+  } catch (err) {
+    statusEl.textContent = String(err);
+    img.style.visibility = '';
+  }
+}
+
+function spPrepare(dir, target) {
+  sp.nxt.hidden = false;
+  sp.nxt.style.transition = 'none';
+  sp.nxt.style.transform = `translateX(${dir > 0 ? 100 : -100}%)`;
+  sp.nxt.getBoundingClientRect(); // force reflow so the transition runs
+  // prefetched slot already holds the target — slide with real content
+  if (sp.nxt.dataset.page === String(target)) return null;
+  // otherwise blank paper until the render lands — no stale-image flicker
+  sp.nxt.querySelector('img').style.visibility = 'hidden';
+  return spRender(sp.nxt, target);
+}
+
+// Keep the next page pre-rendered in the hidden slide slot so forward turns
+// always carry content from the first frame (kills the blank→content pop).
+function spPrefetch() {
+  if (!doc || viewMode !== 'single' || !sp) return;
+  const next = pageIndex + 1;
+  if (next > doc.pageCount - 1) return;
+  if (spB.dataset.page === String(next)) return; // already holding it
+  spRender(spB, next);
+}
+
+function spFinalize() {
+  // canonical roles restored: spA (holding #page-img) is always the current
+  sp.cur = spA;
+  sp.nxt = spB;
+  spB.hidden = true;
+  spA.style.transition = 'none';
+  spA.style.transform = 'translateX(0)';
+  textHost.hidden = hlHost.hidden = false;
+  sp.anim = false;
+}
+
+// slide turns get the same floaty, light-page feel as the flip (user
+// feedback: 260/120 ms read as an instant flick, not a page turning)
+const SLIDE_EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
+const slideMs = () => (motionMode === 'full' ? 420 : motionMode === 'reduced' ? 220 : 0);
+
+function doSlide(dir, target) {
+  if (!doc || viewMode !== 'single' || !sp || sp.anim) return;
+  target = Math.max(0, Math.min(doc.pageCount - 1, target));
+  if (target === pageIndex) return;
+  const dur = slideMs();
+  if (dur === 0) { showPage(target); return; }
+  sp.anim = true;
+  ribbon.hidden = true; // ribbon re-appears on the target page via showPage
+  textHost.hidden = hlHost.hidden = true;
+  // start moving immediately — no dead pause on the old page; the incoming
+  // page hides until its render lands and content pops in mid-slide
+  spPrepare(dir, target);
+  sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ${SLIDE_EASE}`;
+  sp.cur.style.transform = `translateX(${dir > 0 ? -100 : 100}%)`;
+  sp.nxt.style.transform = 'translateX(0)';
+  setTimeout(async () => {
+    await showPage(target); // real pipeline: layers, ribbon, chrome, persist
+    spFinalize();
+  }, dur);
+}
+
+pageWrap.addEventListener('pointerdown', (e) => {
+  if (!doc || viewMode !== 'single' || !sp || sp.anim) return;
+  const overflowing =
+    stage.scrollHeight > stage.clientHeight + 1 || stage.scrollWidth > stage.clientWidth + 1;
+  if (overflowing) return; // in-page scroll wins when zoomed past fit
+  const r = pageWrap.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  let dir = 0;
+  if (x > r.width * 0.72) dir = 1;
+  else if (x < r.width * 0.28) dir = -1;
+  else return;
+  if (dir > 0 && pageIndex >= doc.pageCount - 1) return;
+  if (dir < 0 && pageIndex <= 0) return;
+  spGrab = { dir, x0: e.clientX, w: r.width, started: false, dx: 0 };
+  e.preventDefault();
+});
+
+document.addEventListener('pointermove', (e) => {
+  if (!spGrab || !sp) return;
+  let dx = e.clientX - spGrab.x0;
+  dx = spGrab.dir > 0 ? Math.min(0, dx) : Math.max(0, dx);
+  if (!spGrab.started) {
+    if (Math.abs(dx) <= 8) return;
+    spGrab.started = true;
+    ribbon.hidden = true;
+    textHost.hidden = hlHost.hidden = true;
+    hideSelPopup();
+    hideHlPopup();
+    spPrepare(spGrab.dir, pageIndex + spGrab.dir);
+  }
+  spGrab.dx = dx;
+  e.preventDefault();
+  const off = spGrab.dir > 0 ? spGrab.w : -spGrab.w;
+  sp.cur.style.transform = `translateX(${dx}px)`;
+  sp.nxt.style.transform = `translateX(${off + dx}px)`;
+});
+
+document.addEventListener('pointerup', () => {
+  if (!spGrab || !sp) return;
+  const g = spGrab;
+  spGrab = null;
+  if (!g.started) return;
+  const dur = motionMode === 'full' ? 300 : motionMode === 'reduced' ? 160 : 0;
+  const commit = Math.abs(g.dx) > g.w * 0.25;
+  sp.cur.style.transition = sp.nxt.style.transition = dur ? `transform ${dur}ms ${SLIDE_EASE}` : 'none';
+  if (commit) {
+    sp.anim = true;
+    sp.cur.style.transform = `translateX(${g.dir > 0 ? -g.w : g.w}px)`;
+    sp.nxt.style.transform = 'translateX(0)';
+    setTimeout(async () => {
+      await showPage(pageIndex + g.dir);
+      spFinalize();
+    }, dur);
+  } else {
+    // abort: slide both back, restore layers
+    sp.cur.style.transform = 'translateX(0)';
+    sp.nxt.style.transform = `translateX(${g.dir > 0 ? g.w : -g.w}px)`;
+    setTimeout(() => {
+      if (!sp) return;
+      sp.nxt.hidden = true;
+      sp.cur.style.transition = 'none';
+      textHost.hidden = hlHost.hidden = false;
+      updateRibbon(false);
+    }, dur);
+  }
+});
+
 window.addEventListener('keydown', (e) => {
   if (!doc || !pwModal.hidden) return;
   if (e.target instanceof HTMLInputElement) return; // typing in an input
   switch (e.key) {
     case 'ArrowLeft':
     case 'PageUp':
-      showPage(pageIndex - 1);
+      navStep(-1);
       break;
     case 'ArrowRight':
     case 'PageDown':
     case ' ':
       e.preventDefault();
-      showPage(pageIndex + 1);
+      navStep(1);
       break;
     case 'Home':
-      showPage(0);
+      navHome();
       break;
     case 'End':
-      showPage(doc.pageCount - 1);
+      navEnd();
       break;
     case '+':
     case '=':
@@ -914,7 +1346,7 @@ stage.addEventListener(
     if (now < wheelLockUntil) return;
     wheelAcc += e.deltaY;
     if (Math.abs(wheelAcc) >= 60) {
-      showPage(pageIndex + (wheelAcc > 0 ? 1 : -1));
+      navStep(wheelAcc > 0 ? 1 : -1);
       wheelAcc = 0;
       wheelLockUntil = now + 250;
     }
@@ -929,7 +1361,7 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => {
     if (!doc) return;
     if (zoomMode === 'custom') updateChrome();
-    else showPage(pageIndex);
+    else renderCurrentPage();
   }, 150);
 });
 
@@ -1003,6 +1435,8 @@ async function boot() {
   const phase = moonPhaseIndex();
   moon.dataset.phase = phase;
   moon.title = `Moon: ${MOON_PHASES[phase]}`;
+  viewMode = (await invoke('get_setting', { key: 'viewMode' }).catch(() => null)) || 'single';
+  spInit();
   const theme = await invoke('get_setting', { key: 'theme' }).catch(() => null);
   if (theme) document.documentElement.dataset.theme = theme;
   const motion = await invoke('get_setting', { key: 'motion' }).catch(() => null);

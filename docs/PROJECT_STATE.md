@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M5 complete (PR #21 open); multi-window identity + moon phases live-verified (PR pending).
+Last updated: v1.0.0 cut — version bumped, installers built, PRs #21/#22/#23 landing.
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M5 hardening complete (PR #21 open); feature/multi-windows-moon in flight
+## 3. Status: v1.0.0
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -107,13 +107,24 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   screenshot-verified, tonight's phase cross-checked externally
   (waning crescent). Live-verified: five concurrent windows boot with
   chips/titles 1–5, the sixth shows the notice and closes itself.
+- **M6 — Book view (page-turn animation port)** (branch
+  `feature/m6-book-view`, PR #23): two-page spread via the vendored
+  StPageFlip fork (`src/vendor/page-flip.js`; its self-injected
+  stylesheet extracted to `src/vendor/page-flip.css` because CSP
+  style-src 'self' blocks runtime `<style>` injection). Lazy blob-img
+  render ±3 around the spread with pruning, +2-per-sheet flips, riffle
+  bookmark jumps with adaptive speed, zoom/fit rebuild, 1PG/2PG view
+  toggle (persisted), spread ribbon placed on the bookmarked page, and
+  the one-page drag-follow slide (outer-28% drag zones; text/highlight
+  layers rebuild on finalize). Verified live: spreads render (7/7 lazy
+  pages decode), flip animates (mid-flip screenshot), even-left sheet
+  semantics +2 per flip, riffle lands correctly, ribbon/bookmark,
+  mode persistence. Text layer/selection/highlights in spread are
+  stage-2 follow-up (they stay one-page-mode-only for now).
 
 ### Next step
-**M5 gate** (user): clean install on a fresh Windows VM; dogfood one
-full book. Bundles: `src-tauri/target/release/bundle/{nsis,msi}/`.
-Then: **M6 — Page-turn animation port** (user-scheduled): vendored
-StPageFlip fork (`mockup/vendor/page-flip.js`) landscape-spread book
-view + the custom drag-follow slide for one-page view (per §4).
+**v1.0.0 shipped.** Remaining verification: clean install on a fresh
+Windows VM from the bundles; dogfood one full book.
 Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
@@ -123,7 +134,7 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 | App architecture | **Tauri v2 + Rust core** | Webview solves text-selection overlay; all heavy work (PDFium, cache, SQLite) in Rust |
 | PDF engine | **PDFium via `pdfium-render`** + bblanchon prebuilt binaries | BSD license, Chrome-grade rendering; MuPDF ruled out (AGPL), hayro too young |
 | Storage | **SQLite sidecar** (rusqlite), docs keyed by content hash | PDFs never modified; renames don't lose data |
-| Page turning — book view | **Vendored MIT StPageFlip fork** (`mockup/vendor/page-flip.js`), landscape spread, host pinned to 2 page widths | Physically anchored flips both directions; fork adds deterministic `singlePage` + O(1) clearing |
+| Page turning — book view | **Vendored MIT StPageFlip fork** (`src/vendor/page-flip.js`, its self-injected stylesheet extracted to `src/vendor/page-flip.css` for CSP), landscape spread, host pinned to 2 page widths | Physically anchored flips both directions; fork adds deterministic `singlePage` + O(1) clearing |
 | Page turning — one-page view | **Custom drag-follow slide** (~100 lines) + stack-edge anchor | A lone centered page has no coherent curl physics (verified by testing stock + forked portrait modes) |
 | Dictionary | **Postponed** (Phase 2/3), selection architecture kept dictionary-ready | Offline DBs verified feasible (kaikki.org, WordNet) |
 | Page curl shaders / WebGL | **Rejected** | Cost/complexity vs benefit |
@@ -190,6 +201,25 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   the same mutex that guarantees slot exclusivity. Nothing app-side uses
   localStorage (all state is SQLite), so per-instance profiles share
   nothing.
+- **CSP `style-src 'self'` blocks runtime `<style>` injection** — the
+  StPageFlip fork injects its stylesheet as a `<style>` element at load;
+  our CSP silently blocks it (fpages stay `display:none`/`position:
+  static`). Extracted to `src/vendor/page-flip.css`; a same-origin
+  `<link>` passes CSP. JS-set inline styles (`el.style.x = ...`) are
+  NOT blocked.
+- **Embedded frontend assets aren't greppable in the exe** — "did the
+  re-embed happen?" can't be answered by searching strings (even
+  HEARTHSIDE isn't found). The sub-3s-Finished heuristic is unreliable;
+  verify functionally instead (`touch src-tauri/build.rs` forces the
+  re-embed).
+- **Killed host processes leave WebView2 orphans holding the debug
+  port** — puppeteer then connects to a STALE page (old DOM state,
+  phantom "not clickable" errors). Kill `msedgewebview2.exe` children
+  by command-line match on the app's user data dir
+  (`com.hearthside.reader`) before re-probing.
+- **Probe-only gotcha**: the auto-hiding footer eats the first puppeteer
+  click after >2.5 s inactivity (hover re-shows it) — the second click
+  lands. Not an app bug.
 - **Raw byte IPC is bytes-direct only in dev.** On the brownfield
   (postMessage JSON) channel that release builds use, a command returning
   `tauri::ipc::Response` reaches JS as a plain number Array —
@@ -275,5 +305,4 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 8. Requested features (user, not yet scheduled)
 
-- **Page-turn animation port is scheduled as M6** (see §3 Next step).
-  Nothing else is currently requested.
+- Nothing currently requested.

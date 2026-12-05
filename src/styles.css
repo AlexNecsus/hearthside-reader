@@ -17,6 +17,7 @@
   --sage: #7fa88a;
   --rose: #b8788f;
   --paper: #ece9e2;
+  --paper-back: #dcd8cd;
   --paper-ink: #26292e;
   --spine-ink: rgb(22 25 30 / 0.78);
 }
@@ -35,6 +36,7 @@
   --sage: #4f7d5e;
   --rose: #96586f;
   --paper: #fbfaf7;
+  --paper-back: #e6e3da;
   --paper-ink: #26292e;
   --spine-ink: rgb(22 25 30 / 0.72);
 }
@@ -654,16 +656,83 @@ body {
 #page-img {
   display: block;
   background: var(--paper);
-  /* hard 1px pixel shadow, not a soft blur */
+}
+
+.page-wrap {
+  position: relative;
+  margin: auto;
+}
+
+/* ============ BOOK VIEW (StPageFlip spread) + one-page slide ============ */
+
+/* calm the library's default 2000px perspective: less tilt = page reads as
+   turning sheet, not a detached plane (mockup-verified) */
+.stf__block { perspective: 4200px !important; }
+
+.paperwrap {
+  position: relative;
+  margin: auto;
+}
+
+.fpage {
+  background: var(--paper);
+  color: var(--paper-ink);
+}
+
+.fpage > img.fpage-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--paper);
+}
+
+/* bookmark ribbon for the spread — JS repositions it over whichever
+   visible page is bookmarked (left page via calc(50%), right otherwise) */
+.flip-ribbon {
+  right: 24px;
+}
+
+/* one-page mode: two sliding pages in a clip + stack-edge pseudo-pages
+   anchoring the lone page (mockup port) */
+.spclip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.spage {
+  position: absolute;
+  inset: 0;
+  background: var(--paper);
+  color: var(--paper-ink);
   box-shadow:
     1px 0 0 var(--panel-edge),
     0 1px 0 var(--panel-edge),
     2px 2px 0 var(--panel-edge);
 }
 
-.page-wrap {
-  position: relative;
-  margin: auto;
+.spage > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--paper);
+}
+
+.page-wrap::before,
+.page-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--paper-back);
+  box-shadow: 3px 3px 0 rgb(0 0 0 / 0.25);
+  transform: translate(-10px, 5px);
+}
+
+.page-wrap::after {
+  background: var(--paper);
+  box-shadow: 2px 2px 0 rgb(0 0 0 / 0.2);
+  transform: translate(-5px, 2px);
 }
 
 #hl-layer-host,
@@ -983,6 +1052,8 @@ button.zoom-pct {
   background: none;
   border: none;
   clip-path: none;
+  white-space: nowrap;
+  flex: none;
 }
 
 button.pg-indicator:hover,
