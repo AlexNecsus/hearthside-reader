@@ -1171,19 +1171,24 @@ function spFinalize() {
   sp.anim = false;
 }
 
-async function doSlide(dir, target) {
+// slide turns get the same floaty, light-page feel as the flip (user
+// feedback: 260/120 ms read as an instant flick, not a page turning)
+const SLIDE_EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
+const slideMs = () => (motionMode === 'full' ? 420 : motionMode === 'reduced' ? 220 : 0);
+
+function doSlide(dir, target) {
   if (!doc || viewMode !== 'single' || !sp || sp.anim) return;
   target = Math.max(0, Math.min(doc.pageCount - 1, target));
   if (target === pageIndex) return;
-  const dur = motionMode === 'full' ? 260 : motionMode === 'reduced' ? 120 : 0;
+  const dur = slideMs();
   if (dur === 0) { showPage(target); return; }
   sp.anim = true;
   ribbon.hidden = true; // ribbon re-appears on the target page via showPage
   textHost.hidden = hlHost.hidden = true;
-  // wait for the target render so the incoming page moves with content,
-  // not as blank paper popping in mid-slide
-  await spPrepare(dir, target);
-  sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ease-out`;
+  // start moving immediately — no dead pause on the old page; the incoming
+  // page hides until its render lands and content pops in mid-slide
+  spPrepare(dir, target);
+  sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ${SLIDE_EASE}`;
   sp.cur.style.transform = `translateX(${dir > 0 ? -100 : 100}%)`;
   sp.nxt.style.transform = 'translateX(0)';
   setTimeout(async () => {
@@ -1234,9 +1239,9 @@ document.addEventListener('pointerup', () => {
   const g = spGrab;
   spGrab = null;
   if (!g.started) return;
-  const dur = motionMode === 'full' ? 200 : motionMode === 'reduced' ? 100 : 0;
+  const dur = motionMode === 'full' ? 300 : motionMode === 'reduced' ? 160 : 0;
   const commit = Math.abs(g.dx) > g.w * 0.25;
-  sp.cur.style.transition = sp.nxt.style.transition = dur ? `transform ${dur}ms ease-out` : 'none';
+  sp.cur.style.transition = sp.nxt.style.transition = dur ? `transform ${dur}ms ${SLIDE_EASE}` : 'none';
   if (commit) {
     sp.anim = true;
     sp.cur.style.transform = `translateX(${g.dir > 0 ? -g.w : g.w}px)`;
