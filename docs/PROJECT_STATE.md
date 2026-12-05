@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M5 complete (PR #21 open); multi-window + moon (PR #22 open); M6 book view implemented (PR pending).
+Last updated: M5 complete (PR #21 open); multi-window + moon (PR #22 open); M6 book view implemented (PR #23 open).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M5 complete (PR #21 open); multi-window+moon (PR #22 open); M6 book view in flight
+## 3. Status: M5 complete (PR #21 open); multi-window+moon (PR #22 open); M6 book view (PR #23 open)
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -108,7 +108,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   (waning crescent). Live-verified: five concurrent windows boot with
   chips/titles 1–5, the sixth shows the notice and closes itself.
 - **M6 — Book view (page-turn animation port)** (branch
-  `feature/m6-book-view`, PR pending): two-page spread via the vendored
+  `feature/m6-book-view`, PR #23): two-page spread via the vendored
   StPageFlip fork (`src/vendor/page-flip.js`; its self-injected
   stylesheet extracted to `src/vendor/page-flip.css` because CSP
   style-src 'self' blocks runtime `<style>` injection). Lazy blob-img
@@ -124,7 +124,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 
 ### Next step
 **M6 gate** (user): try the flip feel in a real book; then merge
-`feature/m6-book-view`.
+`feature/m6-book-view` (PR #23).
 Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
