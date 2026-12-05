@@ -19,6 +19,7 @@
         </svg>
         <span class="px app-mark">HEARTHSIDE</span>
       </button>
+      <span id="win-chip" class="win-chip px" hidden title="This window's number (of 5 max)"></span>
       <span class="doc-title" id="doc-title">—</span>
       <button id="settings-btn" class="btn icon" title="Settings">
         <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M3 2h2v12H3zM7 2h2v12H7zM11 2h2v12h-2zM2 4h4v3H2zM6 8h4v3H6zM10 11h4v3h-4z"/></svg>
@@ -149,6 +150,12 @@
           <button id="settings-close" class="btn">Close</button>
         </div>
       </div>
+    </div>
+
+    <div id="cap-notice" class="cap-notice" hidden>
+      <h2 class="px">FIVE WINDOWS OPEN</h2>
+      <p>Five reading windows are already open. Close one to open another.</p>
+      <p class="dim">This window will close in a few seconds.</p>
     </div>
 
     <script type="module" src="main.js"></script>

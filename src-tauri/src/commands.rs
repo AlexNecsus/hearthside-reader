@@ -138,3 +138,11 @@ pub async fn list_recent_documents(
 ) -> Result<Vec<RecentDocInfo>, String> {
     state.list_recent_documents()
 }
+
+/// This window's slot number (1..=5), claimed at startup via a named
+/// mutex. None means all slots were taken — the frontend shows the
+/// window-cap notice and closes itself.
+#[tauri::command]
+pub async fn window_slot() -> Result<Option<u16>, String> {
+    Ok(crate::instance::slot())
+}

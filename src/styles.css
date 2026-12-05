@@ -222,6 +222,39 @@ body {
   outline-offset: 1px;
 }
 
+/* Window identity chip: slot number in a palette color (multi-window). */
+.win-chip {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-edge);
+  color: var(--paper-ink);
+  font-size: 7px;
+}
+
+.win-chip[data-slot='1'] { background: var(--teal-bright); }
+.win-chip[data-slot='2'] { background: var(--lavender); }
+.win-chip[data-slot='3'] { background: var(--sage); }
+.win-chip[data-slot='4'] { background: var(--rose); }
+.win-chip[data-slot='5'] { background: var(--paper); }
+
+/* Window-cap notice: covers the whole app when all 5 slots are taken. */
+.cap-notice {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  background: var(--room);
+  color: var(--ink);
+  text-align: center;
+}
+
 /* ============ SHELF VIEW (mockup port) ============ */
 .shelf {
   flex: 1;
@@ -294,6 +327,26 @@ body {
   clip-path: polygon(25% 0, 75% 0, 100% 25%, 100% 75%, 75% 100%, 25% 100%, 0 75%, 0 25%);
   opacity: 0.9;
 }
+
+/* Shadow disc that occludes the moon to its real phase (JS sets
+   data-phase from the date). Same octagon, slid across in 8 sectors. */
+.moon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #0e1420;
+  clip-path: inherit;
+  transform: translateX(-18px); /* default: fully off → full moon */
+}
+
+.moon[data-phase='0']::after { transform: translateX(0); } /* new */
+.moon[data-phase='1']::after { transform: translateX(-4px); } /* waxing crescent */
+.moon[data-phase='2']::after { transform: translateX(-9px); } /* first quarter */
+.moon[data-phase='3']::after { transform: translateX(-13px); } /* waxing gibbous */
+.moon[data-phase='4']::after { transform: translateX(-18px); } /* full */
+.moon[data-phase='5']::after { transform: translateX(13px); } /* waning gibbous */
+.moon[data-phase='6']::after { transform: translateX(9px); } /* last quarter */
+.moon[data-phase='7']::after { transform: translateX(4px); } /* waning crescent */
 
 [data-theme='light'] .moon {
   display: none;

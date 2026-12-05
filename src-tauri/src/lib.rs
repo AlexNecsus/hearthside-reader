@@ -1,11 +1,13 @@
 mod commands;
 pub mod engine;
+mod instance;
 
 use engine::EngineState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     engine::crash::install_hook();
+    instance::claim();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(EngineState::new().expect("failed to initialize engine"))
@@ -25,6 +27,7 @@ pub fn run() {
             commands::remove_highlight,
             commands::list_highlights,
             commands::list_recent_documents,
+            commands::window_slot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hearthside");
