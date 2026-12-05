@@ -132,6 +132,13 @@ impl Store {
     pub fn open_at(path: PathBuf) -> Result<Store, String> {
         let conn =
             Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        // Multiple windows = multiple processes writing concurrently.
+        // WAL lets readers not block writers; busy_timeout absorbs short
+        // cross-process lock contention instead of erroring SQLITE_BUSY.
+        conn.pragma_update(None, "busy_timeout", "5000")
+            .map_err(|e| format!("busy_timeout pragma: {e}"))?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| format!("journal_mode pragma: {e}"))?;
         conn.execute_batch(SCHEMA)
             .map_err(|e| format!("schema init failed: {e}"))?;
         Ok(Store {

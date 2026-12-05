@@ -8,16 +8,6 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "main",
-        "title": "Hearthside Reader",
-        "width": 1100,
-        "height": 760,
-        "minWidth": 640,
-        "minHeight": 480
-      }
-    ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' blob:; style-src 'self'; font-src 'self'"
     }

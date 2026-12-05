@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M5 hardening complete (PR #21 open); gate = user VM install + dogfood.
+Last updated: M5 complete (PR #21 open); multi-window identity + moon phases live-verified (PR pending).
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M5 hardening complete (PR #21 open)
+## 3. Status: M5 hardening complete (PR #21 open); feature/multi-windows-moon in flight
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -94,6 +94,19 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   screenshot-verified). Found & fixed a release-only render bug en route:
   brownfield IPC delivers raw bytes as number Arrays and `Blob()`
   stringified them (see §5) — every page silently failed to decode.
+- **Multi-window identity (cap 5) + real moon phases** (branch
+  `feature/multi-windows-moon`, PR pending): named-mutex slots 1–5
+  (atomic claim, OS-released on exit/crash), titlebar chip in a palette
+  color + OS title "Hearthside Reader #N" (user-approved), cap notice +
+  ~3.5 s auto-close on a 6th launch (user-approved). Multi-window was
+  actually BROKEN before this — the shared WebView2 UDF crashed the
+  second instance (see §5) — fixed with per-slot data dirs. SQLite
+  opened with busy_timeout 5000 + WAL for parallel writers. Shelf moon
+  tracks the real phase (8-sector quantization off the synodic period,
+  sky-colored shadow disc occluding the octagon); all 8 phases
+  screenshot-verified, tonight's phase cross-checked externally
+  (waning crescent). Live-verified: five concurrent windows boot with
+  chips/titles 1–5, the sixth shows the notice and closes itself.
 
 ### Next step
 **M5 gate** (user): clean install on a fresh Windows VM; dogfood one
@@ -168,6 +181,15 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   `"pdfium/pdfium.dll": "pdfium/pdfium.dll"` (verified in tauri-bundler
   msi/mod.rs + nsis/mod.rs: Name = target's `file_name()`, dirs = target's
   parent components).
+- **WebView2 user data folders are exclusive per process.** Tauri forces
+  every window's UDF to the shared app-local-data dir by default, so a
+  second `hearthside.exe` launch panicked at webview creation
+  (0x8007139F — caught by the crash hook). Fix: create the window in
+  `setup()` and give `WebviewWindowBuilder::data_directory` a
+  per-instance path (`app_local_data_dir()/instance-<slot>`) — unique by
+  the same mutex that guarantees slot exclusivity. Nothing app-side uses
+  localStorage (all state is SQLite), so per-instance profiles share
+  nothing.
 - **Raw byte IPC is bytes-direct only in dev.** On the brownfield
   (postMessage JSON) channel that release builds use, a command returning
   `tauri::ipc::Response` reaches JS as a plain number Array —
@@ -253,8 +275,5 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 8. Requested features (user, not yet scheduled)
 
-- **Multiple reader windows (up to 5).** Undecided design: separate OS
-  processes already work (shared SQLite is safe, engine state is
-  per-process) vs. multiple webview windows in one process (shared cache,
-  but window-scoped commands need a window→document map). The shelf now
-  exists (M4), so this is decidable — candidate for M6 or later.
+- **Page-turn animation port is scheduled as M6** (see §3 Next step).
+  Nothing else is currently requested.

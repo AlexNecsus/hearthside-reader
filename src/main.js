@@ -963,7 +963,46 @@ for (const m of MOTION_MODES) {
   document.getElementById(`set-motion-${m}`).addEventListener('click', () => applyMotion(m));
 }
 
+// Real moon phase for the shelf window, quantized to the 8 classic
+// sectors (0=new, 2=first quarter, 4=full, 6=last quarter). Reference
+// new moon: 2000-01-06 18:14 UTC; synodic period 29.530588861 days.
+const MOON_PHASES = [
+  'new moon', 'waxing crescent', 'first quarter', 'waxing gibbous',
+  'full moon', 'waning gibbous', 'last quarter', 'waning crescent',
+];
+
+function moonPhaseIndex(date = new Date()) {
+  const SYNODIC = 29.530588861;
+  const KNOWN_NEW = Date.UTC(2000, 0, 6, 18, 14);
+  const days = (date.getTime() - KNOWN_NEW) / 86400000;
+  const frac = (((days % SYNODIC) + SYNODIC) % SYNODIC) / SYNODIC;
+  return Math.round(frac * 8) % 8;
+}
+
+// Window identity: this process claimed a numbered slot (1..=5) via a
+// named mutex at startup. Show the chip + OS title; when the cap is hit
+// (no slot), show the notice and close this window shortly after.
+async function initWindowSlot() {
+  const slot = await invoke('window_slot').catch(() => null);
+  if (!slot) {
+    document.getElementById('cap-notice').hidden = false;
+    setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 3500);
+    return false;
+  }
+  const chip = document.getElementById('win-chip');
+  chip.hidden = false;
+  chip.dataset.slot = slot;
+  chip.textContent = slot;
+  window.__TAURI__.window.getCurrentWindow().setTitle(`Hearthside Reader #${slot}`);
+  return true;
+}
+
 async function boot() {
+  if (!(await initWindowSlot())) return;
+  const moon = document.querySelector('.moon');
+  const phase = moonPhaseIndex();
+  moon.dataset.phase = phase;
+  moon.title = `Moon: ${MOON_PHASES[phase]}`;
   const theme = await invoke('get_setting', { key: 'theme' }).catch(() => null);
   if (theme) document.documentElement.dataset.theme = theme;
   const motion = await invoke('get_setting', { key: 'motion' }).catch(() => null);
