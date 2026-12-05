@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M4 shelf & polish merged (PR #20); starting M5 hardening.
+Last updated: M5 hardening work complete (PR pending); gate = user VM install + dogfood.
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M4 shelf & polish complete
+## 3. Status: M5 hardening complete (PR pending)
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -80,17 +80,27 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   App-side screenshot harness: `tools/preview-shelf.html` +
   `tools/flip-test/preview.js` / `shot-mockup.js`. Gate: user-verified
   side-by-side against the mockup; zero network verified statically.
+- **M5 — Hardening** (PR pending): installer fixed (`bundle.resources`
+  map values are full destination file paths — the trailing-slash form
+  collided both PDFium files into one `pdfium`; NSIS 5.82 MiB + MSI
+  7.95 MiB now build, `pdfium/` verified beside the exe, release exe
+  smoke-tested); crash handling (panic hook appends payload/location/
+  thread/backtrace to `%APPDATA%/hearthside/crash.log`, installed as
+  `run()`'s first statement, never panics itself; E2E-verified); perf
+  pass (release cold open + first render of 300-page PDF **34 ms**,
+  budget 500); accessibility pass (`:focus-visible` outlines incl. the
+  clip-path negative-offset workaround and dark `--spine-ink` on teal
+  spines, `--ink-dim` raised to WCAG AA in both themes, mockup synced,
+  screenshot-verified). Found & fixed a release-only render bug en route:
+  brownfield IPC delivers raw bytes as number Arrays and `Blob()`
+  stringified them (see §5) — every page silently failed to decode.
 
 ### Next step
-**M5 — Hardening & release** (branch `feature/m5-hardening`):
-installer (PDFium bundled via `bundle.resources`), crash handling, perf
-pass, accessibility pass (focus states, contrast).
-Gate: clean install on a fresh Windows VM; dogfood one full book.
-
-Then: **M6 — Page-turn animation port** (user-scheduled, decided alongside
-M4 landing): bring the mockup's turn physics into the app — vendored
-StPageFlip fork (`mockup/vendor/page-flip.js`) landscape-spread book view
-+ the custom drag-follow slide for one-page view (~100 lines, per §4).
+**M5 gate** (user): clean install on a fresh Windows VM; dogfood one
+full book. Bundles: `src-tauri/target/release/bundle/{nsis,msi}/`.
+Then: **M6 — Page-turn animation port** (user-scheduled): vendored
+StPageFlip fork (`mockup/vendor/page-flip.js`) landscape-spread book
+view + the custom drag-follow slide for one-page view (per §4).
 Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 
 ## 4. Locked decisions
