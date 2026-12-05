@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hearthside Reader</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="vendor/page-flip.css" />
   </head>
   <body>
     <header class="titlebar">
@@ -54,10 +55,19 @@
 
     <main class="stage" id="stage" hidden>
       <div class="page-wrap" id="page-wrap" hidden>
-        <img id="page-img" alt="Rendered PDF page" draggable="false" />
+        <div class="spclip" id="spclip">
+          <div class="spage" id="sp-a"><img id="page-img" alt="Rendered PDF page" draggable="false" /></div>
+          <div class="spage" id="sp-b" hidden><img id="page-img-b" alt="" draggable="false" /></div>
+        </div>
         <div id="hl-layer-host"></div>
         <div id="text-layer-host"></div>
         <svg id="ribbon" class="ribbon" viewBox="0 0 12 28" hidden>
+          <path d="M0 0h12v28l-6-6-6 6z" />
+        </svg>
+      </div>
+      <div class="paperwrap" id="paperwrap" hidden>
+        <div id="flipbook"></div>
+        <svg id="flip-ribbon" class="ribbon flip-ribbon" viewBox="0 0 12 28" hidden>
           <path d="M0 0h12v28l-6-6-6 6z" />
         </svg>
       </div>
@@ -100,6 +110,7 @@
         <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M1 1h6v2H3v4H1zM15 15H9v-2h4V9h2zM4 4h2v2H4zM7 7h2v2H7zM10 10h2v2h-2z"/></svg>
       </button>
       <span class="sep"></span>
+      <button id="view-toggle" class="btn motion" title="One-page view / two-page book view">1PG</button>
       <button id="bm-toggle" class="btn icon" title="Bookmark this page">
         <svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path class="bm-outline" d="M4 1h8v13l-4-3-4 3zM5 2h6v9.6l-3-2.2-3 2.2z" fill-rule="evenodd"/><path class="bm-solid" d="M4 1h8v13l-4-3-4 3z"/></svg>
       </button>
@@ -158,6 +169,7 @@
       <p class="dim">This window will close in a few seconds.</p>
     </div>
 
+    <script src="vendor/page-flip.js"></script>
     <script type="module" src="main.js"></script>
   </body>
 </html>
