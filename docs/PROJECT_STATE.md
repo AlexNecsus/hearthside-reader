@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: M5 hardening work complete (PR pending); gate = user VM install + dogfood.
+Last updated: M5 hardening complete (PR #21 open); gate = user VM install + dogfood.
 
 ---
 
@@ -28,7 +28,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - UI/animation changes are verified with the **Puppeteer screenshot harness**
   (`tools/flip-test`) — no "looks fine to me" without screenshots.
 
-## 3. Status: M5 hardening complete (PR pending)
+## 3. Status: M5 hardening complete (PR #21 open)
 
 ### Done
 - Research report: all 8 sections, stack decided (see §4).
@@ -80,7 +80,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   App-side screenshot harness: `tools/preview-shelf.html` +
   `tools/flip-test/preview.js` / `shot-mockup.js`. Gate: user-verified
   side-by-side against the mockup; zero network verified statically.
-- **M5 — Hardening** (PR pending): installer fixed (`bundle.resources`
+- **M5 — Hardening** (PR #21): installer fixed (`bundle.resources`
   map values are full destination file paths — the trailing-slash form
   collided both PDFium files into one `pdfium`; NSIS 5.82 MiB + MSI
   7.95 MiB now build, `pdfium/` verified beside the exe, release exe
