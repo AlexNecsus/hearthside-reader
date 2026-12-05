@@ -10,7 +10,7 @@
   --panel-2: #262b34;
   --panel-edge: #12141a;
   --ink: #c9d1d9;
-  --ink-dim: #7d8794;
+  --ink-dim: #8b94a0;
   --teal: #5aa3a3;
   --teal-bright: #7fc4c4;
   --lavender: #9a8fc9;
@@ -28,7 +28,7 @@
   --panel-2: #eceef0;
   --panel-edge: #c7ccd2;
   --ink: #2b323a;
-  --ink-dim: #6b7480;
+  --ink-dim: #616973;
   --teal: #3f7d7d;
   --teal-bright: #2f6565;
   --lavender: #6f63a8;
@@ -195,6 +195,31 @@ body {
 .btn.selected {
   color: var(--teal-bright);
   background: var(--panel-2);
+}
+
+/* Keyboard focus: sharp outline, no glow. clip-path'd elements need a
+   negative offset — an outside outline is clipped away with the corners. */
+.btn:focus-visible,
+.addbook:focus-visible {
+  outline: 2px solid var(--teal-bright);
+  outline-offset: -2px;
+}
+
+/* Spines are pastel and one is teal — dark spine-ink reads on every color. */
+.book:focus-visible {
+  outline: 2px solid var(--spine-ink);
+  outline-offset: -2px;
+}
+
+.swatch:focus-visible,
+.bm-chip:focus-visible,
+.bm-del:focus-visible,
+.lamp:focus-visible,
+.logo:focus-visible,
+.pg-indicator:focus-visible,
+.zoom-pct:focus-visible {
+  outline: 2px solid var(--teal-bright);
+  outline-offset: 1px;
 }
 
 /* ============ SHELF VIEW (mockup port) ============ */

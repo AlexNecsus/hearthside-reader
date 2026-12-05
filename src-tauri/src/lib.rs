@@ -5,6 +5,7 @@ use engine::EngineState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    engine::crash::install_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(EngineState::new().expect("failed to initialize engine"))

@@ -33,8 +33,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "pdfium/pdfium.dll": "pdfium/",
-      "pdfium/LICENSE.pdfium": "pdfium/"
+      "pdfium/pdfium.dll": "pdfium/pdfium.dll",
+      "pdfium/LICENSE.pdfium": "pdfium/LICENSE.pdfium"
     }
   }
 }

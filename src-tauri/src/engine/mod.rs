@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod crash;
 pub mod store;
 pub mod text;
 
