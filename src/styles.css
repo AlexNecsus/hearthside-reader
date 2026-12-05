@@ -1052,6 +1052,8 @@ button.zoom-pct {
   background: none;
   border: none;
   clip-path: none;
+  white-space: nowrap;
+  flex: none;
 }
 
 button.pg-indicator:hover,

@@ -129,6 +129,7 @@ async function showPage(index) {
     hideSelPopup();
     hideHlPopup();
     loadTextLayer(pageIndex);
+    spPrefetch();
   } catch (err) {
     if (my === requestId) statusEl.textContent = String(err);
   }
@@ -1144,6 +1145,7 @@ async function spRender(el, index) {
     img.dataset.url = url;
     img.onload = () => { img.style.visibility = ''; };
     img.src = url;
+    el.dataset.page = String(index); // marks this slot's content for reuse
   } catch (err) {
     statusEl.textContent = String(err);
     img.style.visibility = '';
@@ -1155,9 +1157,21 @@ function spPrepare(dir, target) {
   sp.nxt.style.transition = 'none';
   sp.nxt.style.transform = `translateX(${dir > 0 ? 100 : -100}%)`;
   sp.nxt.getBoundingClientRect(); // force reflow so the transition runs
-  // blank paper until the render lands — no stale-image flicker
+  // prefetched slot already holds the target — slide with real content
+  if (sp.nxt.dataset.page === String(target)) return null;
+  // otherwise blank paper until the render lands — no stale-image flicker
   sp.nxt.querySelector('img').style.visibility = 'hidden';
   return spRender(sp.nxt, target);
+}
+
+// Keep the next page pre-rendered in the hidden slide slot so forward turns
+// always carry content from the first frame (kills the blank→content pop).
+function spPrefetch() {
+  if (!doc || viewMode !== 'single' || !sp) return;
+  const next = pageIndex + 1;
+  if (next > doc.pageCount - 1) return;
+  if (spB.dataset.page === String(next)) return; // already holding it
+  spRender(spB, next);
 }
 
 function spFinalize() {
