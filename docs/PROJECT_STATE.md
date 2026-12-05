@@ -147,7 +147,7 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   NSIS would have silently clobbered likewise. Once the config is fixed,
   that stray FILE makes the next build fail with
   `os error 183` (create_dir_all on a path occupied by a file) — delete
-  `target/release/pdfium` to recover. Correct form:
+  `target/{debug,release}/pdfium` to recover (both profiles were affected). Correct form:
   `"pdfium/pdfium.dll": "pdfium/pdfium.dll"` (verified in tauri-bundler
   msi/mod.rs + nsis/mod.rs: Name = target's `file_name()`, dirs = target's
   parent components).
