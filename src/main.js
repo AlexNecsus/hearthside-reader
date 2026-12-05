@@ -881,6 +881,11 @@ const flipMs = () => (motionMode === 'full' ? 700 : motionMode === 'reduced' ? 2
 
 function buildFlipbook(startIdx) {
   if (!doc || viewMode !== 'spread') return;
+  // align to the left (even) page of the spread containing the target —
+  // the engine's startPage does this internally, but our chrome state
+  // (indicator, ribbon, bookmark toggle) needs to match the same spread
+  startIdx -= startIdx % 2;
+  pageIndex = startIdx;
   if (pageFlip) {
     try { pageFlip.destroy(); } catch (e) { /* destroy() throws on empty host */ }
     pageFlip = null;
@@ -920,7 +925,7 @@ function buildFlipbook(startIdx) {
     useMouseEvents: true,
     mobileScrollSupport: false,
     autoSize: false,
-    startPage: startIdx - (startIdx % 2),
+    startPage: startIdx,
   });
   pageFlip.loadFromHTML(flipHost.querySelectorAll('.fpage'));
   pageFlip.on('flip', syncBookFromEngine);
@@ -929,6 +934,8 @@ function buildFlipbook(startIdx) {
     if (s.data !== 'read') foldBookRibbon();
   });
   fillAround(startIdx);
+  updateChrome();
+  updateBookRibbon(false);
 }
 
 // Lazy render: each .fpage gets its blob-img only within ±3 of the current
