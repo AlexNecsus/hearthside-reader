@@ -60,6 +60,8 @@ let zoomScale = 1.0; // custom-mode CSS scale
 let viewMode = 'single'; // 'single' | 'spread' — global app setting
 let pageFlip = null; // St.PageFlip instance in spread mode
 let pageEls = []; // spread .fpage divs, lazily filled around the spread
+let bookPageW = 0; // reference sheet size: the flip engine cannot vary it
+let bookPageH = 0;
 let sp = null; // one-page slide state { cur, nxt, anim }
 let spGrab = null; // active slide-drag gesture
 let objectUrl = null;
@@ -85,17 +87,41 @@ const ZOOM_MAX = 4.0;
 const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
 const BM_COLORS = ['lavender', 'teal', 'sage', 'rose'];
 
-function cssScale() {
-  if (zoomMode === 'custom') return clampZoom(zoomScale);
+// Size of a page in points as displayed (post-/Rotate). A backend without
+// pageSizes, or a failed lookup, falls back to the first page — the old
+// single-frame behaviour — rather than breaking layout.
+function pageSize(index = pageIndex) {
+  const size = doc?.pageSizes?.[index];
+  const valid =
+    size &&
+    Number.isFinite(size[0]) &&
+    Number.isFinite(size[1]) &&
+    size[0] > 0 &&
+    size[1] > 0;
+  return valid ? size : [doc.pageWidth, doc.pageHeight];
+}
+
+// Fit scale for a page of `w × h` points. Fit modes follow the page being
+// displayed: documents with mixed page sizes are why the frame and the fit
+// were computed from two different pages before.
+function fitScale(w, h, pagesWide) {
   const pad = 48;
   const rect = stage.getBoundingClientRect();
   const availW = Math.max(rect.width - pad * 2, 50);
   const availH = Math.max(rect.height - pad * 2, 50);
-  // spread fits a whole two-page spread into the available width
-  const pagesWide = viewMode === 'spread' ? 2 : 1;
-  const fitW = availW / (doc.pageWidth * pagesWide);
-  const fitH = availH / doc.pageHeight;
+  const fitW = availW / (w * pagesWide);
+  const fitH = availH / h;
   return zoomMode === 'fitWidth' ? fitW : Math.min(fitW, fitH);
+}
+
+function cssScale(index = pageIndex) {
+  if (zoomMode === 'custom') return clampZoom(zoomScale);
+  // The flip engine lays every leaf out at one fixed size (see
+  // buildFlipbook), so the book's fit comes from its reference page once,
+  // not from whichever spread happens to be showing.
+  if (viewMode === 'spread') return fitScale(doc.pageWidth, doc.pageHeight, 2);
+  const [w, h] = pageSize(index);
+  return fitScale(w, h, 1);
 }
 
 async function showPage(index) {
@@ -122,9 +148,10 @@ async function showPage(index) {
     // beat (the "millisecond of previous page" flicker). decode() resolves
     // once pixels are ready; errors fall through to the status line.
     try { await img.decode(); } catch { /* decode failures surface via status */ }
-    // the wrap owns the page size; the img fills it (slide stage)
-    pageWrap.style.width = `${Math.round(doc.pageWidth * css)}px`;
-    pageWrap.style.height = `${Math.round(doc.pageHeight * css)}px`;
+    // the wrap owns this page's size; the img fills it (slide stage)
+    const [pageW, pageH] = pageSize();
+    pageWrap.style.width = `${Math.round(pageW * css)}px`;
+    pageWrap.style.height = `${Math.round(pageH * css)}px`;
     pageWrap.hidden = false;
     statusEl.textContent = '';
     updateChrome();
@@ -932,6 +959,8 @@ function buildFlipbook(startIdx) {
   const scale = cssScale();
   const pageW = Math.round(doc.pageWidth * scale);
   const pageH = Math.round(doc.pageHeight * scale);
+  bookPageW = pageW;
+  bookPageH = pageH;
   // host pinned to exactly 2 page widths — wider silently degrades to portrait
   flipHost.style.width = `${pageW * 2}px`;
   flipHost.style.height = `${pageH}px`;
@@ -979,7 +1008,8 @@ async function renderBookPage(i) {
   const el = pageEls[i];
   if (!el || el.dataset.filled) return;
   el.dataset.filled = '1';
-  const scale = cssScale() * (window.devicePixelRatio || 1);
+  const css = cssScale();
+  const scale = css * (window.devicePixelRatio || 1);
   try {
     const bytes = await invoke('render_page', { index: i, scale });
     // host rebuilt or page pruned while the render was in flight
@@ -989,6 +1019,24 @@ async function renderBookPage(i) {
     img.className = 'fpage-img';
     img.alt = `Page ${i + 1}`;
     img.dataset.url = url;
+    // The flip engine sizes every leaf to the book's reference page, so a
+    // page with a different size/orientation is laid out at its own point
+    // size × zoom, centred and downscaled only if it would overflow the
+    // slot — never stretched to the slot's aspect. Reference-sized pages
+    // keep filling the slot exactly as before.
+    const [pw, ph] = pageSize(i);
+    const reference =
+      Math.abs(pw - doc.pageWidth) < 0.01 && Math.abs(ph - doc.pageHeight) < 0.01;
+    if (!reference) {
+      const dispW = pw * css;
+      const dispH = ph * css;
+      const fit = Math.min(1, bookPageW / dispW, bookPageH / dispH);
+      img.style.position = 'absolute';
+      img.style.left = `${(bookPageW - dispW * fit) / 2}px`;
+      img.style.top = `${(bookPageH - dispH * fit) / 2}px`;
+      img.style.width = `${dispW * fit}px`;
+      img.style.height = `${dispH * fit}px`;
+    }
     img.src = url;
     el.replaceChildren(img);
   } catch (err) {
@@ -1167,7 +1215,7 @@ function spInit() {
 
 async function spRender(el, index) {
   const img = el.querySelector('img');
-  const scale = cssScale() * (window.devicePixelRatio || 1);
+  const scale = cssScale(index) * (window.devicePixelRatio || 1);
   try {
     const bytes = await invoke('render_page', { index, scale });
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
@@ -1182,10 +1230,28 @@ async function spRender(el, index) {
   }
 }
 
+// Size a slide slot to the page it carries. The slot keeps the CSS
+// inset:0 + auto margins, so it stays centred in the clip if the wrap is
+// re-sized for the target page before the slot is hidden at finalize.
+function sizeSlideSlot(el, target) {
+  const [w, h] = pageSize(target);
+  const scale = cssScale(target);
+  const slotW = Math.round(w * scale);
+  el.style.width = `${slotW}px`;
+  el.style.height = `${Math.round(h * scale)}px`;
+  return slotW;
+}
+
 function spPrepare(dir, target) {
   sp.nxt.hidden = false;
   sp.nxt.style.transition = 'none';
-  sp.nxt.style.transform = `translateX(${dir > 0 ? 100 : -100}%)`;
+  const slotW = sizeSlideSlot(sp.nxt, target);
+  const wrapW = pageWrap.offsetWidth;
+  // A page wider than the clip needs more than its own width of travel to
+  // start fully offscreen. Uniform documents have slotW === wrapW, which
+  // makes this exactly the old ±100% translate.
+  sp.off = dir > 0 ? (wrapW + slotW) / 2 : -(wrapW + slotW) / 2;
+  sp.nxt.style.transform = `translateX(${sp.off}px)`;
   sp.nxt.getBoundingClientRect(); // force reflow so the transition runs
   // prefetched slot already holds the target — slide with real content
   if (sp.nxt.dataset.page === String(target)) return null;
@@ -1232,8 +1298,9 @@ function doSlide(dir, target) {
   // start moving immediately — no dead pause on the old page; the incoming
   // page hides until its render lands and content pops in mid-slide
   spPrepare(dir, target);
+  const wrapW = pageWrap.offsetWidth;
   sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ${SLIDE_EASE}`;
-  sp.cur.style.transform = `translateX(${dir > 0 ? -100 : 100}%)`;
+  sp.cur.style.transform = `translateX(${dir > 0 ? -wrapW : wrapW}px)`;
   sp.nxt.style.transform = 'translateX(0)';
   setTimeout(async () => {
     await showPage(target); // real pipeline: layers, ribbon, chrome, persist
@@ -1273,9 +1340,9 @@ document.addEventListener('pointermove', (e) => {
   }
   spGrab.dx = dx;
   e.preventDefault();
-  const off = spGrab.dir > 0 ? spGrab.w : -spGrab.w;
+  // sp.off is set by spPrepare from the actual slot width (mixed sizes).
   sp.cur.style.transform = `translateX(${dx}px)`;
-  sp.nxt.style.transform = `translateX(${off + dx}px)`;
+  sp.nxt.style.transform = `translateX(${sp.off + dx}px)`;
 });
 
 document.addEventListener('pointerup', () => {
@@ -1297,7 +1364,7 @@ document.addEventListener('pointerup', () => {
   } else {
     // abort: slide both back, restore layers
     sp.cur.style.transform = 'translateX(0)';
-    sp.nxt.style.transform = `translateX(${g.dir > 0 ? g.w : -g.w}px)`;
+    sp.nxt.style.transform = `translateX(${sp.off}px)`;
     setTimeout(() => {
       if (!sp) return;
       sp.nxt.hidden = true;
