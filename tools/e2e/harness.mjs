@@ -175,6 +175,11 @@ class App {
     this.child = null;
     this.cdp = null;
     this.entries = [];
+    // Bumped when the page navigates (reload). Each log entry records it,
+    // so a test can ignore what the previous document logged while it was
+    // being torn down (e.g. Tauri warning about IPC requests the reload
+    // aborted).
+    this.navigation = 0;
     this.spawnError = null;
     this.closed = false;
   }
@@ -260,6 +265,9 @@ class App {
   }
 
   #recordEvents() {
+    this.cdp.on('Runtime.executionContextsCleared', () => {
+      this.navigation += 1;
+    });
     this.cdp.on('Runtime.consoleAPICalled', (params) => {
       this.entries.push({
         kind: 'console',
@@ -267,6 +275,7 @@ class App {
         text: (params.args ?? []).map(remoteArgText).join(' '),
         url: params.stackTrace?.callFrames?.[0]?.url ?? '',
         timestamp: Date.now(),
+        navigation: this.navigation,
       });
     });
     this.cdp.on('Runtime.exceptionThrown', (params) => {
@@ -277,6 +286,7 @@ class App {
         text: details.exception?.description ?? details.text ?? 'unknown exception',
         url: details.url ?? '',
         timestamp: Date.now(),
+        navigation: this.navigation,
       });
     });
     this.cdp.on('Log.entryAdded', (params) => {
@@ -288,6 +298,7 @@ class App {
         text: entry.text ?? '',
         url: entry.url ?? '',
         timestamp: Date.now(),
+        navigation: this.navigation,
       });
     });
   }
@@ -363,6 +374,11 @@ class App {
 
   logs() {
     return [...this.entries];
+  }
+
+  /** Entries logged by the current document only (since the last navigation). */
+  currentDocumentLogs() {
+    return this.entries.filter((entry) => entry.navigation === this.navigation);
   }
 
   clearLogs() {

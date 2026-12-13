@@ -30,10 +30,13 @@ test('CSP keeps Tauri IPC fast while refusing eval and inline scripts', { skip }
   t.after(() => app.close());
 
   // Reload with Log/Runtime already recording so the whole boot is observed.
+  // Only the new document's entries count: a reload aborts IPC requests the
+  // first boot still had in flight, and Tauri logs that as an IPC fallback
+  // from the old page.
   app.clearLogs();
   await app.reload();
 
-  const bootLogs = app.logs();
+  const bootLogs = app.currentDocumentLogs();
   const fallbacks = bootLogs.filter(isIpcFallback);
   assert.deepEqual(
     fallbacks,
