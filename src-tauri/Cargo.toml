@@ -28,4 +28,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 blake3 = "1"
 dirs = "6"
+# 128-bit document tokens: unguessable, so they must come from the OS CSPRNG.
+getrandom = "0.3"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }

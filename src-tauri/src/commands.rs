@@ -1,18 +1,88 @@
 use tauri::ipc::Response;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
+use crate::auth::{ChosenDocument, TokenRegistry};
 use crate::engine::{Bookmark, DocInfo, EngineState, Highlight, RecentDocInfo, TextPageInfo, ZoomMode};
 
 // Commands are async so PDFium/SQLite work runs on the async runtime's
 // worker threads — never on the webview's UI thread (MVP criterion 3).
 
+/// Opens the document behind a token minted when the user chose it (native
+/// picker, OS drop, command line). Unknown tokens are refused here, before
+/// the engine touches any path: no filesystem access, one generic message.
+///
+/// The registry keeps tokens for the process lifetime, so a password retry
+/// re-invokes this command with the same token.
 #[tauri::command]
-pub async fn open_document(
+pub async fn open_token(
     state: State<'_, EngineState>,
-    path: Option<String>,
+    tokens: State<'_, TokenRegistry>,
+    token: String,
     password: Option<String>,
 ) -> Result<DocInfo, String> {
-    state.open(path, password)
+    let path = tokens.resolve(&token)?;
+    state.open_path(path, password)
+}
+
+/// Opens the bundled sample book. It ships with the app, so it is the one
+/// document that needs no user choice — and no path ever comes from IPC.
+#[tauri::command]
+pub async fn open_sample(state: State<'_, EngineState>) -> Result<DocInfo, String> {
+    state.open(None, None)
+}
+
+/// Native file picker, moved into Rust so the chosen path becomes a token
+/// before the webview learns anything. The frontend opens the returned token
+/// through the normal `open_token` flow.
+#[tauri::command]
+pub async fn pick_document(
+    window: tauri::WebviewWindow,
+    tokens: State<'_, TokenRegistry>,
+) -> Result<Option<ChosenDocument>, String> {
+    // Parent it to the calling window like the JS dialog API did, so the
+    // picker stays modal to the reader instead of floating free.
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("PDF", &["pdf"])
+        .blocking_pick_file();
+    let Some(file) = picked else {
+        return Ok(None); // user cancelled
+    };
+    let path = file
+        .into_path()
+        .map_err(|e| format!("invalid picked path: {e}"))?;
+    // Mint now: the webview only ever sees the opaque token.
+    Ok(Some(tokens.mint(&path)?))
+}
+
+/// Opens a shelf book by library id. The path comes from the user's own
+/// library, never from the webview; the id is only a lookup key, and a
+/// password retry repeats it.
+#[tauri::command]
+pub async fn open_recent(
+    state: State<'_, EngineState>,
+    id: String,
+    password: Option<String>,
+) -> Result<DocInfo, String> {
+    // Legacy rows may hold a relative path; `recent_path` refuses those
+    // rather than resolving them against this process's cwd (which could
+    // open a file the user never chose).
+    let path = state.recent_path(&id)?;
+    state.open_path(path, password)
+}
+
+/// The document named on the command line (`hearthside.exe <file.pdf>`, also
+/// how "Open with…" launches us), handed out once at frontend boot as
+/// `{ token, fileName }`. The token was minted at startup against the
+/// startup cwd, so it names exactly one file.
+#[tauri::command]
+pub async fn take_startup_document(
+    tokens: State<'_, TokenRegistry>,
+) -> Result<Option<ChosenDocument>, String> {
+    Ok(tokens.take_startup())
 }
 
 /// Returns the rendered page as PNG bytes (delivered to the frontend as a

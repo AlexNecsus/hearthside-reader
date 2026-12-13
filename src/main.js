@@ -1,6 +1,5 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const dialog = window.__TAURI__.dialog;
 
 const stage = document.getElementById('stage');
 const pageWrap = document.getElementById('page-wrap');
@@ -68,7 +67,7 @@ let requestId = 0; // stale-response guard: latest request wins
 let textRequestId = 0;
 let currentTextPage = null; // TextPageInfo for the displayed page
 let scannedDismissed = false; // per current document
-let pendingPath = null; // file waiting on the password modal
+let pendingRetry = null; // re-issues the pending open (same token/id) after a password error
 let bookmarks = new Map(); // page -> { color, label, caption }
 let highlights = []; // [{ id, page, color, quads, text }]
 let pendingHighlightId = null; // highlight awaiting remove confirmation
@@ -598,7 +597,8 @@ async function renderShelf() {
     for (const c of d.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     const heightPx = 142 + (h % 27);
     book.style.height = `${heightPx}px`;
-    book.title = d.exists ? d.path : `${d.path} (file not found — moved or deleted)`;
+    // The shelf entry carries no path (library id + display name only).
+    book.title = d.exists ? d.fileName : `${d.fileName} (file not found — moved or deleted)`;
 
     const name = d.fileName.replace(/\.pdf$/i, '');
     const title = document.createElement('span');
@@ -619,7 +619,7 @@ async function renderShelf() {
       tab.title = `${d.bookmarkCount} bookmark${d.bookmarkCount > 1 ? 's' : ''}`;
       book.appendChild(tab);
     }
-    book.addEventListener('click', () => openPath(d.path));
+    book.addEventListener('click', () => openRecent(d));
     shelfGrid.appendChild(book);
   }
   // Mockup's "+" tile — the shelf's own open affordance.
@@ -654,7 +654,7 @@ lamp.addEventListener('click', () => {
   invoke('set_setting', { key: 'lamp', value: on ? '1' : '0' }).catch(() => {});
 });
 
-sampleBookBtn.addEventListener('click', () => openPath(null));
+sampleBookBtn.addEventListener('click', () => openSample());
 
 // --- Settings modal ---
 
@@ -678,10 +678,15 @@ settingsModal.addEventListener('mousedown', (e) => {
   if (e.target === settingsModal) settingsModal.hidden = true;
 });
 
-async function openPath(path, password = null) {
+// Every open entry point funnels through here: `opening` is the command
+// promise and `retry` re-issues the same request — the same opaque document
+// token or library id — after the user types a password. The webview never
+// holds or resends a filesystem path.
+async function openVia(opening, retry) {
   statusEl.textContent = 'Opening…';
   try {
-    doc = await invoke('open_document', { path, password });
+    doc = await opening;
+    pendingRetry = null;
     pwModal.hidden = true;
     applyDoc();
   } catch (err) {
@@ -689,7 +694,7 @@ async function openPath(path, password = null) {
     // Match loosely: the engine sends "password-required"/"password-wrong",
     // but any password-flavored error should open the prompt, not the status line.
     if (msg.toLowerCase().includes('password')) {
-      pendingPath = path;
+      pendingRetry = retry;
       pwSub.textContent = msg.includes('wrong')
         ? 'Wrong password — try again.'
         : 'Enter the password to open this PDF.';
@@ -704,17 +709,35 @@ async function openPath(path, password = null) {
   }
 }
 
+// Rust minted this token when the user chose the file (picker, drop or
+// command line); it is the only handle the webview gets, and the retry reuses
+// it rather than naming a path.
+function openToken(token, password = null) {
+  return openVia(invoke('open_token', { token, password }), () => openToken(token, pwInput.value));
+}
+
+// Shelf click: the id names a row in the user's own library and Rust resolves
+// the path from it. A locked book is retried by the same id.
+function openRecent(entry, password = null) {
+  return openVia(invoke('open_recent', { id: entry.id, password }), () => openRecent(entry, pwInput.value));
+}
+
+// The bundled sample book: the one document that needs no user choice.
+function openSample() {
+  return openVia(invoke('open_sample'), openSample);
+}
+
 pwOk.addEventListener('click', () => {
-  if (pendingPath) openPath(pendingPath, pwInput.value);
+  if (pendingRetry) pendingRetry();
 });
 pwInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && pendingPath) openPath(pendingPath, pwInput.value);
+  if (e.key === 'Enter' && pendingRetry) pendingRetry();
   if (e.key === 'Escape') pwModal.hidden = true;
   e.stopPropagation();
 });
 pwCancel.addEventListener('click', () => {
   pwModal.hidden = true;
-  pendingPath = null;
+  pendingRetry = null;
   statusEl.textContent = 'Open cancelled.';
 });
 
@@ -753,11 +776,10 @@ dismissNoticeBtn.addEventListener('click', () => {
 
 openBtn.addEventListener('click', async () => {
   try {
-    const path = await dialog.open({
-      multiple: false,
-      filters: [{ name: 'PDF', extensions: ['pdf'] }],
-    });
-    if (path) openPath(path);
+    // The picker lives in Rust: it mints the opaque token before the webview
+    // learns anything, then the normal token flow opens it.
+    const chosen = await invoke('pick_document');
+    if (chosen) openToken(chosen.token);
   } catch (err) {
     statusEl.textContent = String(err);
   }
@@ -765,10 +787,13 @@ openBtn.addEventListener('click', async () => {
 
 listen('tauri://drag-enter', () => stage.classList.add('drag-over'));
 listen('tauri://drag-leave', () => stage.classList.remove('drag-over'));
-listen('tauri://drag-drop', (e) => {
+// OS drops are tokenized in Rust, which then announces the first PDF here.
+// The raw `tauri://drag-drop` payload is deliberately ignored: the webview
+// must never decide which paths the engine may open. A null payload means
+// the drop held no PDF.
+listen('open-requested', (e) => {
   stage.classList.remove('drag-over');
-  const path = (e.payload.paths || []).find((p) => p.toLowerCase().endsWith('.pdf'));
-  if (path) openPath(path);
+  if (e.payload) openToken(e.payload.token);
   else statusEl.textContent = 'Drop a PDF file';
 });
 
@@ -1447,6 +1472,10 @@ async function boot() {
   const lampOn = await invoke('get_setting', { key: 'lamp' }).catch(() => null);
   applyLamp(lampOn !== '0'); // lamp defaults to on (mockup parity)
   showShelf();
+  // A document named on the command line / "Open with…" was tokenized at
+  // startup; take it once. After a reload the shelf is the landing page.
+  const startup = await invoke('take_startup_document').catch(() => null);
+  if (startup) openToken(startup.token);
 }
 
 boot();
