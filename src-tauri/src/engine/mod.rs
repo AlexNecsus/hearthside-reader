@@ -253,6 +253,9 @@ fn collect_page_sizes(document: &PdfDocument, fallback: [f32; 2]) -> Vec<[f32; 2
 
 struct EngineDoc {
     id: String,
+    /// The file this document was opened from. Kept so features that need
+    /// the file itself (sharing) don't have to reverse the content hash.
+    path: PathBuf,
     document: LockedDocument,
     page_count: u16,
 }
@@ -391,6 +394,7 @@ impl EngineState {
         let _pdf = pdfium_lock();
         *guard = Some(EngineDoc {
             id: id.clone(),
+            path: path.clone(),
             document,
             page_count,
         });
@@ -543,6 +547,17 @@ impl EngineState {
             .map_err(|_| "engine state poisoned".to_string())?
             .as_ref()
             .map(|d| d.id.clone())
+            .ok_or_else(|| "no document open".to_string())
+    }
+
+    /// Filesystem path of the open document. Used by features that need the
+    /// file itself rather than its parsed contents (e.g. sharing).
+    pub fn current_document_path(&self) -> Result<PathBuf, String> {
+        self.doc
+            .lock()
+            .map_err(|_| "engine state poisoned".to_string())?
+            .as_ref()
+            .map(|d| d.path.clone())
             .ok_or_else(|| "no document open".to_string())
     }
 

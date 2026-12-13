@@ -4,6 +4,7 @@ pub mod engine;
 mod instance;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod share;
 
 use std::path::Path;
 
@@ -84,6 +85,7 @@ pub fn run() {
             commands::list_recent_documents,
             commands::migration_notice,
             commands::window_slot,
+            commands::share_document,
         ])
         .setup(|app| {
             // Each instance needs its own WebView2 user data folder: UDFs
@@ -117,12 +119,23 @@ pub fn run() {
                 }
             };
             let data_dir = webview_root.join(&suffix);
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-                .title("Hearthside Reader")
-                .inner_size(1100.0, 760.0)
-                .min_inner_size(640.0, 480.0)
-                .data_directory(data_dir)
-                .build()?;
+            let window = tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("Hearthside Reader")
+            .inner_size(1100.0, 760.0)
+            .min_inner_size(640.0, 480.0)
+            .data_directory(data_dir)
+            .build()?;
+            // Replace WebView2's URL-sharing menu entry with one that shares
+            // the open PDF through the Windows Share sheet.
+            share::install_context_menu(&window)?;
+            // Drop the window's DataRequested registration and its payload
+            // when the window goes away instead of keeping them for the
+            // process lifetime.
+            share::release_on_destroy(&window);
             Ok(())
         })
         .run(tauri::generate_context!())

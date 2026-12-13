@@ -243,3 +243,18 @@ pub async fn window_slot() -> Result<WindowSlot, String> {
         },
     })
 }
+
+/// Shares the open PDF through the Windows Share sheet. With
+/// `HEARTHSIDE_SHARE_DRY_RUN=1` the same data package is built but its
+/// contents are returned instead of showing the sheet.
+///
+/// The share path blocks while WinRT resolves the file, so it runs on the
+/// blocking pool rather than an async worker.
+#[tauri::command]
+pub async fn share_document(
+    app: tauri::AppHandle,
+) -> Result<crate::share::ShareInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::share::share_document(&app))
+        .await
+        .map_err(|error| format!("share task failed: {error}"))?
+}

@@ -87,6 +87,12 @@ there, so the real library is untouched — and the harness kills the window
 process tree afterwards. Tests skip themselves on non-Windows hosts and when
 the release exe is missing; set `HEARTHSIDE_EXE` to test a build elsewhere.
 
+Set `HEARTHSIDE_SHARE_DRY_RUN=1` to make the Share path build the same
+Windows data package it would hand to the Share sheet, but return what would
+be shared (file name, path, title, item count) instead of opening the system
+sheet. The share e2e test uses this; it also works when running the app by
+hand.
+
 ## Running the mockup
 
 The mockup is a single HTML file — no build step.
