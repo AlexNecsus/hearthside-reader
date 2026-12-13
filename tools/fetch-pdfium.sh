@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Fetches a prebuilt PDFium library (BSD-3-Clause, from bblanchon/pdfium-binaries)
-# into src-tauri/pdfium/. Re-run after bumping the version below.
+# into src-tauri/pdfium/, together with the licenses of PDFium and every library
+# compiled into it (licenses/). The packaging wrapper's own MIT license is kept
+# as LICENSE.pdfium-binaries. Re-run after bumping the version below.
 #
 # Usage: tools/fetch-pdfium.sh [platform]
 #   platform: bblanchon platform name, default win-x64 (e.g. mac-arm64, linux-x64)
@@ -67,12 +69,48 @@ echo "SHA-256 verified: $ACTUAL"
 
 tar -xzf "$TMP/pdfium.tgz" -C "$TMP"
 
+# The archive's root LICENSE is the license of the bblanchon/pdfium-binaries
+# *packaging* (MIT), not PDFium's. PDFium's own BSD-3-Clause license, plus the
+# licenses of every library compiled into the DLL, live in licenses/. The app
+# ships these to the user, so a missing license is a hard failure — and the
+# whole install is assembled in $TMP first, so a failure here never leaves a
+# partial (or wrongly-labelled) src-tauri/pdfium/ behind.
+STAGE="$TMP/install"
+LIB_SRC=""
+for candidate in bin/pdfium.dll lib/libpdfium.dylib lib/libpdfium.so; do
+  if [ -f "$TMP/$candidate" ]; then
+    LIB_SRC="$TMP/$candidate"
+    break
+  fi
+done
+if [ -z "$LIB_SRC" ]; then
+  echo "archive has no PDFium library (looked for bin/pdfium.dll, lib/libpdfium.dylib, lib/libpdfium.so)" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+if [ ! -f "$TMP/LICENSE" ] || [ ! -f "$TMP/VERSION" ]; then
+  echo "archive is missing its LICENSE or VERSION file" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+if [ ! -f "$TMP/licenses/pdfium.txt" ]; then
+  echo "archive has no licenses/pdfium.txt (PDFium's own license)" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+
+mkdir -p "$STAGE/licenses"
+cp "$LIB_SRC" "$STAGE/"
+cp "$TMP/LICENSE" "$STAGE/LICENSE.pdfium-binaries"
+cp "$TMP/licenses/pdfium.txt" "$STAGE/LICENSE.pdfium"
+cat "$TMP/VERSION" > "$STAGE/VERSION.txt"
+cp "$TMP"/licenses/* "$STAGE/licenses/"
+
 mkdir -p "$DEST"
-cp "$TMP/bin/pdfium.dll" "$DEST/" 2>/dev/null \
-  || cp "$TMP/lib/libpdfium.dylib" "$DEST/" 2>/dev/null \
-  || cp "$TMP/lib/libpdfium.so" "$DEST/"
-cp "$TMP/LICENSE" "$DEST/LICENSE.pdfium"
-cat "$TMP/VERSION" > "$DEST/VERSION.txt"
+rm -rf "$DEST/licenses"
+cp -R "$STAGE"/. "$DEST"/
 
 echo "Installed to $DEST:"
 ls -la "$DEST"
+echo "Bundled library licenses in $DEST/licenses:"
+ls -la "$DEST/licenses"

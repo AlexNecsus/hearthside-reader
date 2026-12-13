@@ -94,14 +94,29 @@ FAKE_CURL
 }
 
 # Archive with the layout fetch-pdfium.sh expects (win-x64 flavour), but with
-# content that cannot match the pinned digest.
+# content that cannot match the pinned digest. The root LICENSE stands for the
+# pdfium-binaries packaging license; licenses/ holds PDFium's own license and
+# the licenses of the libraries compiled into the DLL.
 make_fixture() {
   local dir=$1
-  mkdir -p "$dir/fixture/bin"
+  mkdir -p "$dir/fixture/bin" "$dir/fixture/licenses"
   printf 'not a real dll\n' > "$dir/fixture/bin/pdfium.dll"
-  printf 'fake license\n' > "$dir/fixture/LICENSE"
+  printf 'fake wrapper license (MIT)\n' > "$dir/fixture/LICENSE"
   printf 'BUILD=0\n' > "$dir/fixture/VERSION"
-  tar -czf "$dir/fixture.tgz" -C "$dir/fixture" bin LICENSE VERSION
+  printf 'fake pdfium license text\n' > "$dir/fixture/licenses/pdfium.txt"
+  printf 'fake freetype license text\n' > "$dir/fixture/licenses/freetype.txt"
+  printf 'fake icu license text\n' > "$dir/fixture/licenses/icu.txt"
+  printf 'fake zlib license text\n' > "$dir/fixture/licenses/zlib.txt"
+  tar -czf "$dir/fixture.tgz" -C "$dir/fixture" bin LICENSE VERSION licenses
+}
+
+# Same archive, but without licenses/pdfium.txt (the real PDFium license).
+make_fixture_missing_pdfium_license() {
+  local dir=$1
+  make_fixture "$dir" || return 1
+  rm "$dir/fixture/licenses/pdfium.txt"
+  rm -f "$dir/fixture.tgz"
+  tar -czf "$dir/fixture.tgz" -C "$dir/fixture" bin LICENSE VERSION licenses
 }
 
 script_tag() {
@@ -112,6 +127,29 @@ script_tag() {
     return 0
   fi
   return 1
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+# Point the sandbox copy's pinned win-x64 digest at $dir/fixture.tgz, so the
+# success-path cases can install a fixture archive without switching off the
+# hash check (the real script must keep it enabled).
+patch_sha_for_fixture() {
+  local dir=$1 digest
+  digest="$(sha256_of "$dir/fixture.tgz")" || return 1
+  sed -i \
+    "s|^  win-x64)     SHA256=\"[0-9a-f]*\"|  win-x64)     SHA256=\"$digest\"|" \
+    "$dir/repo/tools/fetch-pdfium.sh"
+  if ! grep -q "$digest" "$dir/repo/tools/fetch-pdfium.sh"; then
+    note "could not patch the fixture digest into the sandbox script"
+    return 1
+  fi
 }
 
 # Globals filled by run_script.
@@ -289,6 +327,78 @@ case_hardened_invocation() {
   return 0
 }
 
+case_installs_licenses() {
+  local dir="$BASE/case5" dest f
+  new_sandbox "$dir"
+  make_fixture "$dir" || { note "could not build fixture"; return 1; }
+  FAKE_MODE=copy
+  FAKE_FIXTURE="$dir/fixture.tgz"
+  patch_sha_for_fixture "$dir" || return 1
+  run_script "$dir" win-x64
+  if [ "$RUN_RC" -ne 0 ]; then
+    note "install failed with exit $RUN_RC"
+    printf '%s\n' "$RUN_OUT" >&2
+    return 1
+  fi
+
+  dest="$dir/repo/src-tauri/pdfium"
+  for f in pdfium.dll VERSION.txt LICENSE.pdfium LICENSE.pdfium-binaries; do
+    if [ ! -f "$dest/$f" ]; then
+      note "$f was not installed"
+      return 1
+    fi
+  done
+  # LICENSE.pdfium must be PDFium's own license (from licenses/), while the
+  # archive's root LICENSE is the packaging wrapper's, kept separately.
+  if ! cmp -s "$dest/LICENSE.pdfium" "$dir/fixture/licenses/pdfium.txt"; then
+    note "LICENSE.pdfium is not licenses/pdfium.txt from the archive"
+    return 1
+  fi
+  if ! cmp -s "$dest/LICENSE.pdfium-binaries" "$dir/fixture/LICENSE"; then
+    note "LICENSE.pdfium-binaries is not the archive's root LICENSE"
+    return 1
+  fi
+  for f in pdfium.txt freetype.txt icu.txt zlib.txt; do
+    if [ ! -f "$dest/licenses/$f" ]; then
+      note "licenses/$f was not installed"
+      return 1
+    fi
+    if ! cmp -s "$dest/licenses/$f" "$dir/fixture/licenses/$f"; then
+      note "licenses/$f does not match the archive's copy"
+      return 1
+    fi
+  done
+  return 0
+}
+
+case_missing_pdfium_license() {
+  local dir="$BASE/case6"
+  new_sandbox "$dir"
+  make_fixture_missing_pdfium_license "$dir" || { note "could not build fixture"; return 1; }
+  FAKE_MODE=copy
+  FAKE_FIXTURE="$dir/fixture.tgz"
+  patch_sha_for_fixture "$dir" || return 1
+  run_script "$dir" win-x64
+
+  if [ "$RUN_RC" -eq 0 ]; then
+    note "expected non-zero exit without licenses/pdfium.txt, got 0"
+    return 1
+  fi
+  case "$RUN_OUT" in
+    *"licenses/pdfium.txt"*) ;;
+    *)
+      note "output did not mention the missing licenses/pdfium.txt"
+      printf '%s\n' "$RUN_OUT" >&2
+      return 1
+      ;;
+  esac
+  if [ -e "$dir/repo/src-tauri/pdfium" ]; then
+    note "a partial src-tauri/pdfium was left behind after the failure"
+    return 1
+  fi
+  return 0
+}
+
 case_online() {
   local dir="$BASE/online" tag build version
   new_sandbox "$dir"
@@ -318,6 +428,30 @@ case_online() {
       return 1
       ;;
   esac
+
+  local pdfium_dir="$dir/repo/src-tauri/pdfium" f
+  for f in pdfium.txt freetype.txt icu.txt harfbuzz.txt libpng.txt zlib.txt; do
+    if [ ! -f "$pdfium_dir/licenses/$f" ]; then
+      note "real archive did not install licenses/$f"
+      return 1
+    fi
+  done
+  if [ ! -f "$pdfium_dir/LICENSE.pdfium-binaries" ]; then
+    note "LICENSE.pdfium-binaries was not installed"
+    return 1
+  fi
+  if ! grep -q "PDFium" "$pdfium_dir/LICENSE.pdfium"; then
+    note "LICENSE.pdfium is not PDFium's own license"
+    return 1
+  fi
+  if grep -q "Benoit Blanchon" "$pdfium_dir/LICENSE.pdfium"; then
+    note "LICENSE.pdfium still contains the pdfium-binaries wrapper license"
+    return 1
+  fi
+  if ! grep -q "Benoit Blanchon" "$pdfium_dir/LICENSE.pdfium-binaries"; then
+    note "LICENSE.pdfium-binaries is not the pdfium-binaries wrapper license"
+    return 1
+  fi
   return 0
 }
 
@@ -327,6 +461,8 @@ run_case "tampered archive: hash mismatch aborts before install" case_tampered_a
 run_case "unknown platform: rejected before any download or install" case_unknown_platform
 run_case "HTTP failure: non-zero exit, nothing installed" case_http_failure
 run_case "hardened curl flags and pinned release URL" case_hardened_invocation
+run_case "install: PDFium and bundled-library licenses are installed" case_installs_licenses
+run_case "missing licenses/pdfium.txt: aborts, no partial install" case_missing_pdfium_license
 
 if [ "${PDFIUM_ONLINE_TEST:-0}" = "1" ]; then
   run_case "online: real download installs pdfium with matching VERSION" case_online
