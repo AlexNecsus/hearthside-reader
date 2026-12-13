@@ -91,8 +91,9 @@ test('CSP keeps Tauri IPC fast while refusing eval and inline scripts', { skip }
   assert.ok(render.width > 0 && render.height > 0, 'blob image did not decode');
   assert.equal(render.isBlob, true);
 
-  // The real invokes above still went over the fast channel.
-  const afterInvokeLogs = app.logs();
+  // The real invokes above still went over the fast channel. Again only
+  // the current document counts (see the reload above).
+  const afterInvokeLogs = app.currentDocumentLogs();
   assert.deepEqual(afterInvokeLogs.filter(isIpcFallback), [], 'IPC fell back after a real invoke');
   assert.deepEqual(afterInvokeLogs.filter(isCspViolation), [], 'unexpected CSP violation after invoke');
 
