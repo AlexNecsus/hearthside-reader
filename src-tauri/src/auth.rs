@@ -208,20 +208,9 @@ pub fn is_pdf(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use std::fs;
     use std::time::{Duration, Instant};
-
-    /// Per-test temp dir; the name carries the pid so parallel test binaries
-    /// (and repeats) never share it.
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hearthside-auth-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("temp dir");
-        dir
-    }
 
     fn make_file(dir: &Path, name: &str) -> PathBuf {
         let path = dir.join(name);
@@ -231,7 +220,8 @@ mod tests {
 
     #[test]
     fn minted_token_resolves_to_the_chosen_path() {
-        let dir = temp_dir("mint");
+        let tmp = TempDir::new("hearthside-auth-mint");
+        let dir = tmp.path();
         let file = make_file(&dir, "book.pdf");
         let tokens = TokenRegistry::new();
         let chosen = tokens.mint(&file).expect("mint");
@@ -244,7 +234,8 @@ mod tests {
 
     #[test]
     fn distinct_paths_get_distinct_tokens() {
-        let dir = temp_dir("unique");
+        let tmp = TempDir::new("hearthside-auth-unique");
+        let dir = tmp.path();
         let tokens = TokenRegistry::new();
         let first = tokens.mint(&dir.join("a.pdf")).expect("first mint");
         let second = tokens.mint(&dir.join("b.pdf")).expect("second mint");
@@ -255,7 +246,8 @@ mod tests {
 
     #[test]
     fn choosing_the_same_path_again_reuses_its_token() {
-        let dir = temp_dir("reuse");
+        let tmp = TempDir::new("hearthside-auth-reuse");
+        let dir = tmp.path();
         let file = dir.join("a.pdf");
         let tokens = TokenRegistry::new();
         let first = tokens.mint(&file).expect("first mint");
@@ -316,7 +308,8 @@ mod tests {
 
     #[test]
     fn relative_startup_path_is_fixed_against_the_given_cwd() {
-        let dir = temp_dir("startup-relative");
+        let tmp = TempDir::new("hearthside-auth-startup-relative");
+        let dir = tmp.path();
         let books = dir.join("books");
         fs::create_dir_all(&books).expect("books dir");
         let file = make_file(&books, "book.pdf");
@@ -332,7 +325,8 @@ mod tests {
 
     #[test]
     fn absolute_startup_path_is_used_verbatim() {
-        let dir = temp_dir("startup-absolute");
+        let tmp = TempDir::new("hearthside-auth-startup-absolute");
+        let dir = tmp.path();
         let file = make_file(&dir, "book.pdf");
         let tokens = TokenRegistry::new();
         tokens.set_startup(&file, Path::new("/elsewhere"));
@@ -342,7 +336,8 @@ mod tests {
 
     #[test]
     fn startup_document_is_handed_out_once() {
-        let dir = temp_dir("startup-once");
+        let tmp = TempDir::new("hearthside-auth-startup-once");
+        let dir = tmp.path();
         let file = make_file(&dir, "from-command-line.pdf");
         let tokens = TokenRegistry::new();
         tokens.set_startup(&file, &dir);
@@ -354,7 +349,8 @@ mod tests {
 
     #[test]
     fn startup_with_a_bad_argument_is_ignored() {
-        let dir = temp_dir("startup-bad");
+        let tmp = TempDir::new("hearthside-auth-startup-bad");
+        let dir = tmp.path();
         let tokens = TokenRegistry::new();
         tokens.set_startup(&dir, &dir); // a directory
         tokens.set_startup(&dir.join("missing.pdf"), &dir); // missing file

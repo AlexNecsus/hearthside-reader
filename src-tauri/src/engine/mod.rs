@@ -767,6 +767,7 @@ fn render_page_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     #[test]
     fn unset_override_is_ignored() {
@@ -803,12 +804,8 @@ mod tests {
 
     #[test]
     fn relative_library_row_is_refused_not_resolved_against_cwd() {
-        let dir = std::env::temp_dir().join(format!(
-            "hearthside-recent-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tmp = TempDir::new("hearthside-recent");
+        let dir = tmp.path();
         let store = Store::open_at(dir.join("library.db")).expect("store");
         store
             .upsert_document("legacy", "books/legacy.pdf", 1)
@@ -840,21 +837,10 @@ mod tests {
         assert!(absolute.ends_with("book.pdf"));
     }
 
-    /// Per-test temp dir whose name is distinctive enough to look for in
-    /// error strings.
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hearthside-engine-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        dir
-    }
-
     #[test]
     fn open_errors_name_the_file_but_never_the_directory() {
-        let dir = temp_dir("errors");
+        let tmp = TempDir::new("hearthside-engine-errors");
+        let dir = tmp.path();
         let dir_name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let store = Store::open_at(dir.join("library.db")).expect("store");
         // A shelf row whose absolute file the user has since deleted.
@@ -888,7 +874,8 @@ mod tests {
 
     #[test]
     fn malformed_pdf_error_names_the_file_but_never_the_directory() {
-        let dir = temp_dir("malformed");
+        let tmp = TempDir::new("hearthside-engine-malformed");
+        let dir = tmp.path();
         let dir_name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let bad = dir.join("corrupt-book.pdf");
         std::fs::write(&bad, b"this is not a PDF").expect("write bad file");
@@ -913,13 +900,14 @@ mod tests {
         // unpaired surrogate: `to_string_lossy` would silently name a
         // different file, so such a path must never reach `documents.path`.
         // The decision does not need the file to exist on disk.
+        let fixture = TempDir::new("hearthside-engine-non-utf8");
         #[cfg(windows)]
         let path = {
             use std::os::windows::ffi::OsStringExt;
             let mut wide: Vec<u16> = "unpaired-".encode_utf16().collect();
             wide.push(0xD800); // lone high surrogate
             wide.extend(".pdf".encode_utf16());
-            temp_dir("non-utf8").join(OsString::from_wide(&wide))
+            fixture.path().join(OsString::from_wide(&wide))
         };
         #[cfg(unix)]
         let path = {
@@ -927,11 +915,12 @@ mod tests {
             let mut name = b"unpaired-".to_vec();
             name.push(0xFF); // not valid UTF-8
             name.extend(b".pdf");
-            temp_dir("non-utf8").join(OsString::from_vec(name))
+            fixture.path().join(OsString::from_vec(name))
         };
 
         assert!(path.to_str().is_none(), "the fixture must not be UTF-8");
-        let store = Store::open_at(temp_dir("non-utf8-db").join("library.db")).expect("store");
+        let db = TempDir::new("hearthside-engine-non-utf8-db");
+        let store = Store::open_at(db.path().join("library.db")).expect("store");
         upsert_library_row(&store, "surrogate-id", &path, 1).expect("skip is not an error");
         assert_eq!(
             store.document_path("surrogate-id").expect("lookup"),
@@ -944,8 +933,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn drive_relative_path_refusal_names_only_the_file() {
+        let db = TempDir::new("hearthside-engine-drive-relative");
         let state = EngineState::with_store(
-            Store::open_at(temp_dir("drive-relative").join("library.db")).expect("store"),
+            Store::open_at(db.path().join("library.db")).expect("store"),
         );
         // `C:book.pdf` cannot be made absolute without filesystem access.
         let error = state

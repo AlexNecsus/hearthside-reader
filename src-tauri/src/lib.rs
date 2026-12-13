@@ -2,6 +2,8 @@ mod auth;
 mod commands;
 pub mod engine;
 mod instance;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 use std::path::Path;
 
