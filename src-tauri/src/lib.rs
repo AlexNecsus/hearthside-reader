@@ -40,10 +40,12 @@ pub fn run() {
                 Some(n) => format!("instance-{n}"),
                 None => format!("cap-{}", std::process::id()),
             };
-            let data_dir = app
-                .path()
-                .app_local_data_dir()
-                .map(|d| d.join(suffix))?;
+            // Test/portable runs keep the WebView2 profile inside the same
+            // throwaway data dir as library.db and crash.log.
+            let data_dir = match engine::data_dir_override(std::env::var_os(engine::DATA_DIR_ENV)) {
+                Some(root) => root.join("webview").join(&suffix),
+                None => app.path().app_local_data_dir().map(|d| d.join(suffix))?,
+            };
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title("Hearthside Reader")
                 .inner_size(1100.0, 760.0)

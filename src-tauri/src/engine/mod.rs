@@ -4,6 +4,7 @@ pub mod store;
 pub mod text;
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::io::Cursor;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
@@ -19,6 +20,34 @@ pub use store::{Bookmark, Highlight, ReadingState, Store, ZoomMode};
 pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
+
+/// Environment variable that redirects the app's data directory. See
+/// [`data_dir_override`].
+pub const DATA_DIR_ENV: &str = "HEARTHSIDE_DATA_DIR";
+
+/// Resolve the `HEARTHSIDE_DATA_DIR` value into a directory, if set.
+///
+/// This exists for tests (the e2e harness runs the real app against a
+/// throwaway directory instead of the user's library) and for portable
+/// installs that keep state beside the executable. It is not a security
+/// boundary: anyone able to set the user's environment already controls the
+/// process being launched, so honouring it adds no attack surface.
+pub fn data_dir_override(var: Option<OsString>) -> Option<PathBuf> {
+    let value = var?;
+    // Empty means "no override", so callers can pass the variable through
+    // without special-casing it.
+    if value.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(value))
+}
+
+/// Directory holding `library.db` and `crash.log`: the override when set,
+/// otherwise `%APPDATA%/hearthside`.
+pub fn data_dir() -> Option<PathBuf> {
+    data_dir_override(std::env::var_os(DATA_DIR_ENV))
+        .or_else(|| dirs::data_dir().map(|d| d.join("hearthside")))
+}
 
 /// Process-wide serialization for all PDFium access. PDFium is not
 /// thread-safe, and pdfium-render's `sync` feature only marks the types
@@ -647,4 +676,42 @@ fn render_page_at(
         .write_to(&mut png, ImageFormat::Png)
         .map_err(|e| format!("PNG encode failed: {e}"))?;
     Ok(Arc::new(png.into_inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unset_override_is_ignored() {
+        assert_eq!(data_dir_override(None), None);
+    }
+
+    #[test]
+    fn empty_override_is_ignored() {
+        assert_eq!(data_dir_override(Some(OsString::new())), None);
+    }
+
+    #[test]
+    fn non_empty_override_is_used_verbatim() {
+        let raw = if cfg!(windows) {
+            r"C:\Users\tester\AppData\Local\Temp\hearthside-e2e"
+        } else {
+            "/tmp/hearthside-e2e"
+        };
+        assert_eq!(
+            data_dir_override(Some(OsString::from(raw))),
+            Some(PathBuf::from(raw))
+        );
+    }
+
+    #[test]
+    fn relative_override_is_not_resolved_against_cwd() {
+        // The harness passes absolute paths; keep the resolver pure.
+        let path = PathBuf::from("hearthside-data");
+        assert_eq!(
+            data_dir_override(Some(path.clone().into_os_string())),
+            Some(path)
+        );
+    }
 }
