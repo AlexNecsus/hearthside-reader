@@ -3,7 +3,8 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: security hardening (PDFium pin + hash, CSP, render/text caps, e2e harness).
+Last updated: library moved from roaming to local AppData (exclusive-gate
+migration).
 
 ---
 
@@ -49,10 +50,11 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   zoom 25–400% with visible % + FIT W/FIT P + Ctrl+wheel, 5% scale buckets,
   LRU render cache (256 MB) + ±2 background prefetch, async commands (UI
   thread never blocks), file open dialog + drag-drop, SQLite sidecar at
-  `%APPDATA%/hearthside/library.db` (content-hash keyed reading state +
-  theme setting, write-through per turn), position/zoom/theme restored on
-  open. Perf: cold open + first render of generated 300-page PDF ≈ 167 ms
-  (budget 500 ms) after `profile.dev.package."*" opt-level = 2`.
+  `%LOCALAPPDATA%/hearthside/library.db` (content-hash keyed reading
+  state + theme setting, write-through per turn), position/zoom/theme
+  restored on open. Perf: cold open + first render of generated 300-page
+  PDF ≈ 167 ms (budget 500 ms) after `profile.dev.package."*" opt-level
+  = 2`.
   Gate passed: user-verified incl. real-PDF open and position restore.
 - **M2 — Text layer** (PR #17): PDFium text extraction → geometric line
   grouping (column-gutter splits, word-gap spaces) → invisible DOM overlay
@@ -85,7 +87,7 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   collided both PDFium files into one `pdfium`; NSIS 5.82 MiB + MSI
   7.95 MiB now build, `pdfium/` verified beside the exe, release exe
   smoke-tested); crash handling (panic hook appends payload/location/
-  thread/backtrace to `%APPDATA%/hearthside/crash.log`, installed as
+  thread/backtrace to `%LOCALAPPDATA%/hearthside/crash.log`, installed as
   `run()`'s first statement, never panics itself; E2E-verified); perf
   pass (release cold open + first render of 300-page PDF **34 ms**,
   budget 500); accessibility pass (`:focus-visible` outlines incl. the
@@ -134,6 +136,31 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   tests drive the real release build over WebView2 DevTools
   (`tools/e2e/`, `npm run test:e2e`) against a throwaway
   `HEARTHSIDE_DATA_DIR`.
+- **Library moved to LocalAppData** (branch `fix/local-app-data`):
+  `library.db` and `crash.log` now live in `%LOCALAPPDATA%/hearthside`
+  instead of roaming `%APPDATA%`, which on domain machines syncs document
+  paths plus bookmark/highlight text to the server. One-time startup
+  migration (Windows-only) under a new-directory file lock that waits at
+  most 30 s. The cutover uses an exclusive gate: a `CreateFileW` on the
+  legacy `library.db` with DELETE access and share mode 0 fails while any
+  process — an older build included — has the database open (SQLite does
+  not share DELETE), and while the gate is held nobody can open the file.
+  Under it the sidecars are renamed, then the main file last through the
+  gate handle, so the database can never be reopened without its sidecars.
+  There is no rollback: a failed copy keeps the session on the claimed
+  family and the next start retries; the copy is an online backup into a
+  temp file, published with a no-replace rename. Sessions that keep using
+  a legacy location open it read-write without CREATE, so a stale decision
+  can never leave an empty database behind; if the fallback file vanished,
+  the decision is re-run. A lock still held at the deadline stops startup
+  with a native "start it again in a moment" message (or uses a database
+  another window published meanwhile). After a publish, nothing named
+  `library.db*` in the legacy directory is renamed or deleted; only
+  `library.db.claimed*` leftovers are cleaned, and a reappeared legacy
+  database is reported, never merged. `crash.log` is claimed by rename
+  (`crash.log.migrating`), appended idempotently and only then deleted.
+  `HEARTHSIDE_DATA_DIR` still wins and disables migration; outcomes are
+  recorded in `migration.log`.
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh

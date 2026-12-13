@@ -43,6 +43,7 @@
       <div class="desk"></div>
       <section class="shelf-body">
         <h2 class="shelf-title px">YOUR SHELF</h2>
+        <p id="migration-notice" class="migration-notice" hidden></p>
         <div class="shelf-grid" id="shelf-grid"></div>
         <div class="shelf-empty" id="shelf-empty" hidden>
           <p>Your shelf is empty.</p>
@@ -156,7 +157,7 @@
           <button class="btn set-choice" id="set-motion-reduced">RED</button>
           <button class="btn set-choice" id="set-motion-off">OFF</button>
         </div>
-        <div class="set-note">Library: %APPDATA%/hearthside/library.db<br />v0.1.0 — local-first, no network calls.</div>
+        <div class="set-note">Library: %LOCALAPPDATA%/hearthside/library.db<br />v0.1.0 — local-first, no network calls.</div>
         <div class="modal-actions">
           <button id="settings-close" class="btn">Close</button>
         </div>

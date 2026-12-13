@@ -124,6 +124,13 @@ pub async fn close_document(state: State<'_, EngineState>) -> Result<(), String>
     Ok(())
 }
 
+/// One-line notice for the shelf when startup left data from an older build
+/// alone (see `engine::migrate`). `None` in the normal case.
+#[tauri::command]
+pub async fn migration_notice() -> Option<String> {
+    crate::engine::migrate::notice()
+}
+
 #[tauri::command]
 pub async fn get_setting(
     state: State<'_, EngineState>,

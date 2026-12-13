@@ -324,7 +324,7 @@ feature later "just" a selection event + lookup.
 ### Storage
 
 - **SQLite via `rusqlite`** (bundled, no server). One DB in
-  `%APPDATA%/hearthside/library.db`.
+  `%LOCALAPPDATA%/hearthside/library.db`.
 - Documents keyed by **content hash** (blake3 of first/last 1 MB + size) →
   renaming or moving a file doesn't lose its bookmarks; also store path for
   reopening.

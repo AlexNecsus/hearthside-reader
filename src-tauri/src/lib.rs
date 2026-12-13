@@ -23,9 +23,22 @@ pub fn run() {
         let cwd = std::env::current_dir().unwrap_or_default();
         tokens.set_startup(Path::new(&arg), &cwd);
     }
+    // Settle the one-time move from the old roaming location and open the
+    // store: fallbacks never create a database, and a migration still running
+    // elsewhere stops startup (the user was told to retry).
+    let Some((store, migration_lock)) =
+        engine::migrate::open_session_store().expect("failed to initialize engine")
+    else {
+        return;
+    };
+    let engine_state = EngineState::with_store(store);
+    // The migration lock is held from the location decision through the
+    // store open, so another window cannot move the library in between.
+    // Now that the session's engine state exists, it can go.
+    drop(migration_lock);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(EngineState::new().expect("failed to initialize engine"))
+        .manage(engine_state)
         .manage(tokens)
         .on_window_event(|window, event| {
             // OS drops are handled here instead of trusting the JS-facing
@@ -69,6 +82,7 @@ pub fn run() {
             commands::remove_highlight,
             commands::list_highlights,
             commands::list_recent_documents,
+            commands::migration_notice,
             commands::window_slot,
         ])
         .setup(|app| {

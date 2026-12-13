@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +82,14 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
+/// Why [`Store::open_existing`] failed.
+#[derive(Debug)]
+pub enum OpenError {
+    /// The database file is gone; the caller's location decision is stale.
+    Missing,
+    Failed(String),
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
@@ -118,12 +126,13 @@ CREATE INDEX IF NOT EXISTS idx_highlights_doc ON highlights(doc_id);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks(doc_id);";
 
 impl Store {
-    /// Opens (creating if needed) the app database at
-    /// `%APPDATA%/hearthside/library.db`, or under `HEARTHSIDE_DATA_DIR`
-    /// when that override is set (see [`super::data_dir_override`]).
-    pub fn open() -> Result<Store, String> {
-        let dir = super::data_dir().ok_or("cannot locate app data directory")?;
-        std::fs::create_dir_all(&dir)
+    /// Opens (creating if needed) `library.db` in `dir`.
+    ///
+    /// Only the new location and a genuine fresh install may come here: a
+    /// fallback session must never create a database where the library is
+    /// not, or its edits would be stranded in an empty file.
+    pub fn open_in(dir: &Path) -> Result<Store, String> {
+        std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Store::open_at(dir.join("library.db"))
     }
@@ -131,6 +140,30 @@ impl Store {
     pub fn open_at(path: PathBuf) -> Result<Store, String> {
         let conn =
             Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        Store::init(conn, &path)
+    }
+
+    /// Opens an existing database read-write and never creates it.
+    ///
+    /// Fallback locations use this: a missing file means another process
+    /// moved the library after the decision, and the caller must re-decide
+    /// instead of leaving an empty database behind.
+    pub fn open_existing(path: &Path) -> Result<Store, OpenError> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_URI;
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(err, _)
+                if err.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                OpenError::Missing
+            }
+            e => OpenError::Failed(format!("cannot open {}: {e}", path.display())),
+        })?;
+        Store::init(conn, path).map_err(OpenError::Failed)
+    }
+
+    fn init(conn: Connection, path: &Path) -> Result<Store, String> {
         // Multiple windows = multiple processes writing concurrently.
         // WAL lets readers not block writers; busy_timeout absorbs short
         // cross-process lock contention instead of erroring SQLITE_BUSY.
@@ -139,7 +172,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| format!("journal_mode pragma: {e}"))?;
         conn.execute_batch(SCHEMA)
-            .map_err(|e| format!("schema init failed: {e}"))?;
+            .map_err(|e| format!("schema init failed for {}: {e}", path.display()))?;
         Ok(Store {
             conn: Mutex::new(conn),
         })
