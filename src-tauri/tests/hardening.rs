@@ -24,6 +24,14 @@ fn engine_in(dir: &Path) -> EngineState {
     EngineState::with_store(Store::open_at(dir.join("library.db")).expect("temp store"))
 }
 
+/// Drops the engine before removing its directory: on Windows the open
+/// SQLite connection (and PDFium's file handle) would otherwise keep the
+/// temp files from being deleted.
+fn cleanup(state: EngineState, dir: &Path) {
+    drop(state);
+    std::fs::remove_dir_all(dir).expect("remove temp dir");
+}
+
 /// Writes a minimal valid PDF (correct xref table) with one page per
 /// `(width, height)` MediaBox pair, adapted from tests/perf.rs.
 fn generate_pdf(path: &Path, page_sizes: &[(f32, f32)]) {
@@ -113,7 +121,7 @@ fn huge_page_render_is_downscaled_into_budget() {
         width.abs_diff(height) <= 1,
         "aspect ratio not preserved: {width}x{height}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    cleanup(state, &dir);
 }
 
 #[test]
@@ -146,7 +154,7 @@ fn prefetch_of_oversized_neighbour_stays_within_budget() {
         (width as f64 - 16_384.0).abs() <= 1.0,
         "side budget not applied: width {width}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    cleanup(state, &dir);
 }
 
 #[test]
@@ -167,7 +175,7 @@ fn non_finite_scale_is_rejected_without_panic() {
     // The engine is not poisoned by the rejected calls.
     let png = state.render_page_png(0, 1.0).expect("render after bad scales");
     assert!(!png.is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
+    cleanup(state, &dir);
 }
 
 #[test]
@@ -187,7 +195,7 @@ fn wide_page_is_limited_by_side_budget() {
         (f64::from(height) - expected_height).abs() <= 1.5,
         "aspect ratio drifted: {width}x{height}, expected height {expected_height:.2}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    cleanup(state, &dir);
 }
 
 #[test]
@@ -231,5 +239,23 @@ fn store_failure_during_open_keeps_old_document_and_drops_new_one_under_lock() {
         .open(Some(doc_b.to_string_lossy().into_owned()), None)
         .expect("open succeeds once the lock is released");
     assert_eq!(info.page_count, 2);
-    let _ = std::fs::remove_dir_all(&dir);
+    cleanup(state, &dir);
+}
+
+#[test]
+fn degenerate_page_is_rejected_without_panic() {
+    let dir = temp_dir("tiny-page");
+    let pdf = dir.join("tiny.pdf");
+    // Page 1 is 0.5 pt wide (below MIN_PAGE_SIDE_PT); page 2 is normal.
+    generate_pdf(&pdf, &[(0.5, 792.0), (612.0, 792.0)]);
+    let state = engine_in(&dir);
+    open_pdf(&state, &pdf);
+
+    assert!(
+        state.render_page_png(0, 1.0).is_err(),
+        "sub-point page must be rejected, not rendered"
+    );
+    let png = state.render_page_png(1, 1.0).expect("normal page still renders");
+    assert_eq!(png_size(&png), (612, 792));
+    cleanup(state, &dir);
 }

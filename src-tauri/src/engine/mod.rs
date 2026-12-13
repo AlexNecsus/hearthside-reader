@@ -510,6 +510,11 @@ fn render_uncached(
 const MAX_RENDER_SIDE: f64 = 16_384.0;
 /// Hard cap for width × height (≈200 MB as RGBA).
 const MAX_RENDER_PIXELS: f64 = 50_000_000.0;
+/// Smallest page side we render, in points (the PDF spec's minimum is 3).
+/// pdfium-render turns a target width back into a scale factor in f32
+/// (target / page width), so a subnormal page width would make that factor
+/// infinite and the reconstructed bitmap width i32::MAX.
+const MIN_PAGE_SIDE_PT: f64 = 1.0;
 
 fn render_page_at(
     document: &PdfDocument,
@@ -527,7 +532,9 @@ fn render_page_at(
         let page_w = f64::from(page.width().value);
         let page_h = f64::from(page.height().value);
         let scale = f64::from(scale);
-        if !page_w.is_finite() || !page_h.is_finite() || page_w <= 0.0 || page_h <= 0.0 {
+        // Written so that NaN fails the check too.
+        let side_ok = |s: f64| s.is_finite() && s >= MIN_PAGE_SIDE_PT;
+        if !side_ok(page_w) || !side_ok(page_h) {
             return Err(format!("page {index} has invalid dimensions"));
         }
         if !scale.is_finite() || scale <= 0.0 {
