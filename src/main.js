@@ -27,6 +27,7 @@ const themeToggle = document.getElementById('theme-toggle');
 const motionToggle = document.getElementById('motion-toggle');
 const bmToggle = document.getElementById('bm-toggle');
 const drawerToggle = document.getElementById('drawer-toggle');
+const shareBtn = document.getElementById('share-btn');
 const drawer = document.getElementById('drawer');
 const drawerList = document.getElementById('drawer-list');
 const drawerEmpty = document.getElementById('drawer-empty');
@@ -828,6 +829,39 @@ listen('open-requested', (e) => {
   else statusEl.textContent = 'Drop a PDF file';
 });
 
+// --- Sharing ---
+
+// Both share entry points report the same text, so a dry run cannot silently
+// swallow a share started from the context menu.
+function shareStatus(info) {
+  return info.dryRun
+    ? `Would share ${info.fileName} (${info.itemCount} item${info.itemCount === 1 ? '' : 's'})`
+    : `Share sheet opened for ${info.fileName}`;
+}
+
+// Thin wrapper: the backend decides whether a document is open, builds the
+// Windows data package, and reports what it shared. Errors land on the same
+// status line as every other command failure.
+async function shareDocument() {
+  try {
+    statusEl.textContent = shareStatus(await invoke('share_document'));
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+}
+
+shareBtn.addEventListener('click', shareDocument);
+
+// The WebView2 context-menu item shares on its own thread, so its outcome
+// arrives as an event rather than an invoke rejection.
+listen('share-dry-run', (event) => {
+  statusEl.textContent = shareStatus(event.payload);
+});
+
+listen('share-error', (event) => {
+  statusEl.textContent = String(event.payload);
+});
+
 // --- Navigation ---
 
 prevBtn.addEventListener('click', () => navStep(-1));
@@ -1449,6 +1483,13 @@ document.addEventListener('pointerup', () => {
 window.addEventListener('keydown', (e) => {
   if (!doc || !pwModal.hidden) return;
   if (e.target instanceof HTMLInputElement) return; // typing in an input
+  // Ctrl+Shift+S shares the open PDF; plain Ctrl+S is left alone (WebView2
+  // may use it for "save page", and we have nothing to save).
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    shareDocument();
+    return;
+  }
   switch (e.key) {
     case 'ArrowLeft':
     case 'PageUp':

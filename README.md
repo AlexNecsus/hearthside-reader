@@ -49,6 +49,11 @@ onto the window.
 - **Bookmarks:** ribbon button toggles the current page (animated drop,
   honors the motion setting); list button opens the drawer — jump, remove,
   cycle colors, double-click to edit a label.
+- **Share (Windows):** the share icon in the reader toolbar — or
+  Ctrl+Shift+S — opens the Windows Share sheet with the open PDF itself as a
+  file (Mail, Nearby sharing, OneDrive, …), replacing WebView2's useless
+  "share this page URL" menu entry. Sharing fails with a status-line message
+  when no document is open or the file has moved.
 - **Motion:** title-bar button cycles FULL / RED / OFF (defaults to the OS
   reduced-motion preference).
 - **Scanned pages** (no text layer) get a one-line notice; dismissal is
