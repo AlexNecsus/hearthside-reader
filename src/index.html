@@ -170,9 +170,25 @@
           <button class="btn set-choice" id="set-motion-reduced">RED</button>
           <button class="btn set-choice" id="set-motion-off">OFF</button>
         </div>
+        <div class="set-row">
+          <span class="set-label">Notices</span>
+          <button id="third-party-licenses" class="btn" title="Licenses of the software bundled with Hearthside Reader">Third-party licenses</button>
+        </div>
         <div class="set-note">Library: %LOCALAPPDATA%/hearthside/library.db<br />v0.1.0 — local-first, no network calls.</div>
         <div class="modal-actions">
           <button id="settings-close" class="btn">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-host" id="licenses-modal" hidden>
+      <div class="modal-card notices-card">
+        <div class="modal-title">THIRD-PARTY LICENSES</div>
+        <div class="licenses-body" id="licenses-body">
+          <pre id="licenses-text">Loading…</pre>
+        </div>
+        <div class="modal-actions">
+          <button id="licenses-close" class="btn">Close</button>
         </div>
       </div>
     </div>

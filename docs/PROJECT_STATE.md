@@ -186,6 +186,23 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   shares the right-clicked book by library id (`share_recent`). One share
   at a time; `HEARTHSIDE_SHARE_DRY_RUN=1` returns what would be shared
   (used by e2e). Still needs a human look: the real Share sheet.
+- **Third-party license compliance** (branch `chore/third-party-licenses`):
+  `tools/fetch-pdfium.sh` now installs PDFium's own license
+  (`licenses/pdfium.txt` → `LICENSE.pdfium`), the pdfium-binaries wrapper
+  license (`LICENSE.pdfium-binaries`) and every `licenses/*` file for the
+  libraries compiled into the DLL — all validated and assembled in a temp
+  dir before `src-tauri/pdfium/` is touched, so a failed fetch never installs
+  a partial or mislabelled set. `tools/gen-third-party-notices.mjs` generates
+  the committed `src-tauri/THIRD_PARTY_NOTICES.txt` from `cargo metadata`
+  (Windows `x86_64-pc-windows-msvc`, normal non-build/non-dev/non-proc-macro
+  closure) plus the PDFium, StPageFlip, Press Start 2P and SQLite notices,
+  grouping crates that share identical license texts; `--check` fails when
+  the file is stale and runs from `cargo test`. The notices and
+  `pdfium/licenses/*` are bundled by `tauri.conf.json`, and Settings →
+  Third-party licenses opens a scrollable read-only view IPC-fed by
+  `get_third_party_notices` (bundled resource, source-tree fallback in dev).
+  The vendored StPageFlip copies gained `LICENSE.StPageFlip` and upstream
+  attribution/modification headers. E2E: `tools/e2e/licenses.test.mjs`.
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh
