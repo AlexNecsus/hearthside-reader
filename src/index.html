@@ -54,6 +54,16 @@
       </section>
     </main>
 
+    <!-- App-owned shelf menu: WebView2's native menu can only share the page
+         URL, and on the shelf it has no document to share at all. -->
+    <div class="shelf-menu" id="shelf-menu" role="menu" hidden>
+      <button class="btn shelf-menu-item" id="shelf-menu-open" role="menuitem">Open</button>
+      <button class="btn shelf-menu-item" id="shelf-menu-share" role="menuitem">Share PDF…</button>
+      <div class="shelf-menu-hint" id="shelf-menu-hint" hidden>
+        File not found — moved or deleted
+      </div>
+    </div>
+
     <main class="stage" id="stage" hidden>
       <div class="page-wrap" id="page-wrap" hidden>
         <div class="spclip" id="spclip">

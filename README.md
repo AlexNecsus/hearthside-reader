@@ -50,10 +50,13 @@ onto the window.
   honors the motion setting); list button opens the drawer — jump, remove,
   cycle colors, double-click to edit a label.
 - **Share (Windows):** the share icon in the reader toolbar — or
-  Ctrl+Shift+S — opens the Windows Share sheet with the open PDF itself as a
-  file (Mail, Nearby sharing, OneDrive, …), replacing WebView2's useless
-  "share this page URL" menu entry. Sharing fails with a status-line message
-  when no document is open or the file has moved.
+  Ctrl+Shift+S — shares the open PDF. On the shelf, right-click a book (or
+  focus it and press the Menu key / Shift+F10) and pick **Share PDF…** to
+  share that book without opening it. Either way the Windows Share sheet
+  receives the PDF itself as a file (Mail, Nearby sharing, OneDrive, …),
+  replacing WebView2's useless "share this page URL" menu entry. Sharing
+  fails with a status-line message when no document is open or the file has
+  moved; a shelf book whose file is gone has its menu actions disabled.
 - **Motion:** title-bar button cycles FULL / RED / OFF (defaults to the OS
   reduced-motion preference).
 - **Scanned pages** (no text layer) get a one-line notice; dismissal is
