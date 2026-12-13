@@ -30,6 +30,7 @@ function formatNumber(value) {
 /**
  * Build a PDF byte buffer. Each page spec accepts `{ width, height, text }`
  * or `{ width, height, lines: [...] }`; lines are laid out top to bottom.
+ * An optional `rotate` (90/180/270) sets the page's /Rotate entry.
  */
 export function buildPdf(pages) {
   if (!Array.isArray(pages) || pages.length === 0) {
@@ -46,9 +47,12 @@ export function buildPdf(pages) {
 
   const height = (page) => page.height ?? DEFAULT_HEIGHT;
   for (let i = 0; i < pageCount; i++) {
+    // /Rotate is the page's intrinsic display rotation; the viewer applies
+    // it to the bitmap (and the text layer rotates to match).
+    const rotate = pages[i].rotate ? ` /Rotate ${pages[i].rotate}` : '';
     objects[3 + i] =
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${formatNumber(pages[i].width ?? DEFAULT_WIDTH)} ` +
-      `${formatNumber(height(pages[i]))}] /Resources << /Font << /F1 ${fontObj} 0 R >> >> ` +
+      `${formatNumber(height(pages[i]))}]${rotate} /Resources << /Font << /F1 ${fontObj} 0 R >> >> ` +
       `/Contents ${firstContent + i} 0 R >>`;
   }
   objects[fontObj] =
