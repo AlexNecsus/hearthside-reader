@@ -6,7 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  openFromShelf,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -15,16 +22,18 @@ const IMG_PAYLOAD = '<img src=x onerror="window.__xss=1">';
 const SCRIPT_PAYLOAD = '<script>window.__xss=2</script>';
 
 test('PDF text is rendered literally and cannot execute as markup', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
-
-  const pdfPath = writePdf(path.join(app.dataDir, 'xss-payload.pdf'), [
+  // Launch with the hostile PDF as the command-line document (the real
+  // "Open with…" path; no native dialog to drive).
+  const dataDir = tempDataDir();
+  const pdfPath = writePdf(path.join(dataDir, 'xss-payload.pdf'), [
     { lines: [IMG_PAYLOAD, SCRIPT_PAYLOAD] },
   ]);
+  const app = await launchApp({ dataDir, args: [pdfPath] });
+  t.after(() => app.close());
+  await waitForReader(app, 'xss-payload.pdf');
 
-  // Seed recents through the real backend, reload to the shelf, then open the
-  // book by clicking its spine like a user continuing a read.
-  await app.invoke('open_document', { path: pdfPath, password: null });
+  // Reload to the shelf, then open the book by clicking its spine like a
+  // user continuing a read (it is in recents after the startup open).
   await app.reload();
   const violationsBefore = app.logs().filter(isCspViolation).length;
 
