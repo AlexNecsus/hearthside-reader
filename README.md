@@ -69,6 +69,24 @@ cd src-tauri && cargo test   # render pipeline, persistence, cache/prefetch,
                              # and a 300-page cold-open perf budget probe
 ```
 
+## End-to-end checks (Windows)
+
+The e2e suite drives the real release app through WebView2's DevTools
+protocol: CSP/IPC regressions, a hostile PDF opened through the shelf, and
+page/text-layer alignment. It opens real windows briefly.
+
+```bash
+# build the release exe the harness drives
+node node_modules/@tauri-apps/cli/tauri.js build --no-bundle
+node --test tools/e2e/        # or: npm run test:e2e
+```
+
+The app is launched with `HEARTHSIDE_DATA_DIR` pointed at a throwaway temp
+directory — `library.db`, `crash.log` and the WebView2 profile all live
+there, so the real library is untouched — and the harness kills the window
+process tree afterwards. Tests skip themselves on non-Windows hosts and when
+the release exe is missing; set `HEARTHSIDE_EXE` to test a build elsewhere.
+
 ## Running the mockup
 
 The mockup is a single HTML file — no build step.
