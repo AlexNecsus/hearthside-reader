@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hearthside_lib::engine::store::Store;
-use hearthside_lib::engine::EngineState;
+use hearthside_lib::engine::{unlocked_document_drops, EngineState};
 
 /// Per-test temp directory (isolated DB and PDFs so tests can run in
 /// parallel).
@@ -200,6 +200,9 @@ fn wide_page_is_limited_by_side_budget() {
 
 #[test]
 fn store_failure_during_open_keeps_old_document_and_drops_new_one_under_lock() {
+    // Tests share one process, so compare against a snapshot instead of
+    // assuming the global starts at 0.
+    let drops_before = unlocked_document_drops();
     let dir = temp_dir("store-busy");
     let db = dir.join("library.db");
     let state = EngineState::with_store(Store::open_at(db.clone()).expect("temp store"));
@@ -222,6 +225,13 @@ fn store_failure_during_open_keeps_old_document_and_drops_new_one_under_lock() {
         err.is_err(),
         "open must fail while the store is locked: {err:?}"
     );
+    // The rejected document must have been closed while holding
+    // PDFIUM_LOCK; without the explicit locked drop the counter ticks.
+    assert_eq!(
+        unlocked_document_drops(),
+        drops_before,
+        "the rejected document was dropped without PDFIUM_LOCK"
+    );
 
     blocker.execute_batch("COMMIT").expect("release lock");
     drop(blocker);
@@ -240,6 +250,32 @@ fn store_failure_during_open_keeps_old_document_and_drops_new_one_under_lock() {
         .expect("open succeeds once the lock is released");
     assert_eq!(info.page_count, 2);
     cleanup(state, &dir);
+}
+
+#[test]
+fn dropping_engine_during_prefetch_closes_document_under_lock() {
+    // Tests share one process, so compare against a snapshot.
+    let drops_before = unlocked_document_drops();
+    let dir = temp_dir("prefetch-drop");
+    let pdf = dir.join("many.pdf");
+    generate_pdf(&pdf, &[(612.0, 792.0); 8]);
+
+    let state = engine_in(&dir);
+    open_pdf(&state, &pdf);
+    // Rendering spawns prefetch threads that clone the doc Arc; dropping the
+    // engine right away races them for the last handle to the document.
+    state.render_page_png(0, 1.0).expect("render page 0");
+    drop(state);
+
+    // Give any prefetch thread time to exit before reading the global.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        unlocked_document_drops(),
+        drops_before,
+        "engine drop during prefetch closed the document without PDFIUM_LOCK"
+    );
+
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
 }
 
 #[test]

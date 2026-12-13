@@ -3,7 +3,9 @@ pub mod crash;
 pub mod store;
 pub mod text;
 
+use std::cell::Cell;
 use std::io::Cursor;
+use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,8 +28,81 @@ use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
 /// document/page drops — must hold this lock.
 static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) fn pdfium_lock() -> std::sync::MutexGuard<'static, ()> {
-    PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn pdfium_lock() -> PdfiumGuard {
+    let guard = PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    HOLDS_PDFIUM_LOCK.with(|held| held.set(true));
+    PdfiumGuard { _guard: guard }
+}
+
+thread_local! {
+    /// Whether *this* thread holds PDFIUM_LOCK. A plain `try_lock` cannot
+    /// tell "held by me" from "held by another thread that is rendering
+    /// right now", and only the first makes closing a document safe.
+    static HOLDS_PDFIUM_LOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// PDFIUM_LOCK guard that also tracks per-thread ownership (see
+/// [`LockedDocument`]). Hold it like a `MutexGuard`: `let _pdf = pdfium_lock();`
+pub(crate) struct PdfiumGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for PdfiumGuard {
+    fn drop(&mut self) {
+        // Runs before `_guard` unlocks, so the flag never claims a lock
+        // this thread no longer holds.
+        HOLDS_PDFIUM_LOCK.with(|held| held.set(false));
+    }
+}
+
+/// Drops of [`LockedDocument`] on a thread that did not hold PDFIUM_LOCK.
+/// Expected to stay 0; exposed only so the hardening tests can observe it.
+static UNLOCKED_DOCUMENT_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+/// A loaded document that is always closed under PDFIUM_LOCK:
+/// `FPDF_CloseDocument` is FFI too, and PDFium is not thread-safe, so every
+/// drop path must hold the lock (lock order: doc → PDFIUM_LOCK).
+///
+/// If a drop path forgot the lock, `Drop` takes it itself before closing
+/// (taking it after `doc` keeps the established lock order) and counts the
+/// miss, so tests still flag the faulty path. The check is in release builds
+/// too: a thread-local read is negligible next to closing a document.
+struct LockedDocument(ManuallyDrop<PdfDocument<'static>>);
+
+impl LockedDocument {
+    fn new(document: PdfDocument<'static>) -> Self {
+        Self(ManuallyDrop::new(document))
+    }
+}
+
+impl std::ops::Deref for LockedDocument {
+    type Target = PdfDocument<'static>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for LockedDocument {
+    fn drop(&mut self) {
+        let _late_lock = if HOLDS_PDFIUM_LOCK.with(Cell::get) {
+            None
+        } else {
+            UNLOCKED_DOCUMENT_DROPS.fetch_add(1, Ordering::Relaxed);
+            #[cfg(debug_assertions)]
+            eprintln!("warning: PdfDocument dropped without PDFIUM_LOCK; taking it now");
+            Some(pdfium_lock())
+        };
+        // SAFETY: `drop` runs exactly once and `self.0` is never touched
+        // afterwards; the document is closed while the lock is held.
+        unsafe { ManuallyDrop::drop(&mut self.0) };
+    }
+}
+
+/// Number of loaded documents dropped without PDFIUM_LOCK so far.
+#[doc(hidden)]
+pub fn unlocked_document_drops() -> usize {
+    UNLOCKED_DOCUMENT_DROPS.load(Ordering::Relaxed)
 }
 
 /// Thread-safe handle to the loaded PDFium library (see PDFIUM_LOCK for how
@@ -101,7 +176,7 @@ pub struct RecentDocInfo {
 
 struct EngineDoc {
     id: String,
-    document: PdfDocument<'static>,
+    document: LockedDocument,
     page_count: u16,
 }
 
@@ -166,6 +241,7 @@ impl EngineState {
                 }
                 _ => format!("failed to open {}: {e}", path.display()),
             })?;
+            let document = LockedDocument::new(document);
 
             let (page_count, page_width, page_height) = {
                 let pages = document.pages();
