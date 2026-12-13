@@ -258,3 +258,16 @@ pub async fn share_document(
         .await
         .map_err(|error| format!("share task failed: {error}"))?
 }
+
+/// Shares a book from the shelf by its library id, without opening it. The
+/// path is resolved from the store, so the webview cannot point sharing at
+/// an arbitrary file.
+#[tauri::command]
+pub async fn share_recent(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<crate::share::ShareInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::share::share_recent(&app, &id))
+        .await
+        .map_err(|error| format!("share task failed: {error}"))?
+}

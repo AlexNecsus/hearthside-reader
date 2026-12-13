@@ -13,11 +13,10 @@
 
 use serde::Serialize;
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(windows)]
 use crate::engine::EngineState;
-#[cfg(windows)]
 use tauri::Manager;
 
 
@@ -47,41 +46,78 @@ pub struct ShareInfo {
     pub dry_run: bool,
 }
 
+/// One entry of WebView2's built-in context menu as read for planning.
+/// Submenu children are included so built-in "share" entries nested under,
+/// say, "More tools" are found too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuNode {
+    pub name: String,
+    pub children: Vec<MenuNode>,
+}
+
 /// How to rewrite the WebView2 context menu for one `ContextMenuRequested`
-/// event: indices of built-in items to remove and, optionally, the index at
-/// which the custom "Share PDF…" item is inserted.
+/// event: indices of built-in items to remove, optionally the index at which
+/// the custom "Share PDF…" item is inserted, and plans for submenus keyed by
+/// the submenu's index at this level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuPlan {
     pub remove: Vec<usize>,
     pub insert_at: Option<usize>,
+    pub submenus: Vec<(usize, MenuPlan)>,
+}
+
+impl MenuPlan {
+    fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.insert_at.is_none() && self.submenus.is_empty()
+    }
 }
 
 /// Decide what to do with the built-in menu. Every entry named `share`
-/// (WebView2's page-URL share) is dropped; when a document is open our own
-/// item takes the place of the first one, or is appended when the running
-/// WebView2 build has no Share entry at all. Everything else is untouched.
-pub fn plan_context_menu(names: &[String], doc_open: bool) -> MenuPlan {
-    let remove: Vec<usize> = names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| name.eq_ignore_ascii_case("share"))
-        .map(|(index, _)| index)
-        .collect();
-    let insert_at = if doc_open {
-        Some(remove.first().copied().unwrap_or(names.len()))
+/// (WebView2's page-URL share) is dropped, including entries inside
+/// submenus; when a document is open our own item takes the place of the
+/// first top-level Share entry, or is appended when the running WebView2
+/// build has no Share entry at all. Everything else is untouched.
+pub fn plan_context_menu(items: &[MenuNode], doc_open: bool) -> MenuPlan {
+    plan_menu_level(items, doc_open)
+}
+
+/// `insert_custom` is only true for the top level: the Share PDF… item
+/// belongs on the menu itself, not inside a submenu that happened to have
+/// its own share entry removed.
+fn plan_menu_level(items: &[MenuNode], insert_custom: bool) -> MenuPlan {
+    let mut remove = Vec::new();
+    let mut submenus = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.name.eq_ignore_ascii_case("share") {
+            // A removed item takes its children with it.
+            remove.push(index);
+            continue;
+        }
+        if !item.children.is_empty() {
+            let child_plan = plan_menu_level(&item.children, false);
+            if !child_plan.is_empty() {
+                submenus.push((index, child_plan));
+            }
+        }
+    }
+    let insert_at = if insert_custom {
+        Some(remove.first().copied().unwrap_or(items.len()))
     } else {
         None
     };
-    MenuPlan { remove, insert_at }
+    MenuPlan {
+        remove,
+        insert_at,
+        submenus,
+    }
 }
 
-/// Resolve the open document to a path and a display name.
-#[cfg(windows)]
-fn share_target(state: &EngineState) -> Result<(std::path::PathBuf, String), String> {
-    let path = state.current_document_path()?;
+/// Check that a resolved path still points at a file and derive the name to
+/// show. Shared by both share entry points.
+fn share_target(path: PathBuf) -> Result<(PathBuf, String), String> {
     if !path.is_file() {
-        // The file may have been moved/deleted since it was opened; say so
-        // instead of handing Windows a dead path.
+        // The file may have been moved/deleted since it was opened or listed
+        // on the shelf; say so instead of handing Windows a dead path.
         return Err(format!("file not found: {}", path.display()));
     }
     let file_name = path
@@ -151,13 +187,38 @@ fn run_guarded<T>(
 /// must never block on one. The command uses the blocking pool and the
 /// context-menu handler spawns a thread.
 pub fn share_document(app: &tauri::AppHandle) -> Result<ShareInfo, String> {
-    run_guarded(&SHARE_GUARD, || share_document_inner(app))
+    run_guarded(&SHARE_GUARD, || {
+        let path = app.state::<EngineState>().current_document_path()?;
+        share_path_inner(app, path)
+    })
 }
 
+/// Share a book listed on the shelf by its library id. The path is looked up
+/// in the store, never taken from the webview, and then follows exactly the
+/// same guarded pipeline as [`share_document`]. `recent_path` is the same
+/// resolver `open_recent` uses, so sharing a shelf row is exactly as strict as
+/// opening it: an unknown id is refused and a legacy relative row is never
+/// resolved against this process's cwd.
+pub fn share_recent(app: &tauri::AppHandle, id: &str) -> Result<ShareInfo, String> {
+    run_guarded(&SHARE_GUARD, || {
+        let path = resolve_share_path(&app.state::<EngineState>(), id)?;
+        share_path_inner(app, path)
+    })
+}
+
+/// Resolve a shelf id to the file to share, using exactly the rules that
+/// opening the same row applies. Kept as a named function so the unit tests
+/// exercise the same rule `share_recent` runs, not a copy of it.
+fn resolve_share_path(state: &EngineState, id: &str) -> Result<PathBuf, String> {
+    state.recent_path(id)
+}
+
+/// Share exactly one resolved file: verify it, build the package (or the
+/// dry-run report) off the UI thread, then show the sheet on the main
+/// thread.
 #[cfg(windows)]
-fn share_document_inner(app: &tauri::AppHandle) -> Result<ShareInfo, String> {
-    let state = app.state::<EngineState>();
-    let (path, file_name) = share_target(&state)?;
+fn share_path_inner(app: &tauri::AppHandle, path: PathBuf) -> Result<ShareInfo, String> {
+    let (path, file_name) = share_target(path)?;
     let path_display = path.to_string_lossy().into_owned();
     let info = ShareInfo {
         file_name: file_name.clone(),
@@ -192,10 +253,10 @@ fn share_document_inner(app: &tauri::AppHandle) -> Result<ShareInfo, String> {
     }
 }
 
-/// Non-Windows stub: the command stays in the API surface so the frontend
-/// can report a clear message instead of failing to find it.
+/// Non-Windows stub: the commands stay in the API surface so the frontend
+/// can report a clear message instead of failing to find them.
 #[cfg(not(windows))]
-fn share_document_inner(_app: &tauri::AppHandle) -> Result<ShareInfo, String> {
+fn share_path_inner(_app: &tauri::AppHandle, _path: PathBuf) -> Result<ShareInfo, String> {
     Err("sharing is only supported on Windows".to_string())
 }
 
@@ -249,8 +310,9 @@ mod imp {
     use tauri::{AppHandle, Emitter, Manager};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_11, ICoreWebView2ContextMenuItem,
-        ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Environment9,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        ICoreWebView2ContextMenuItemCollection, ICoreWebView2ContextMenuRequestedEventArgs,
+        ICoreWebView2Environment9, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
     };
     use webview2_com::{ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler};
     use windows::core::{factory, HSTRING, Interface, PWSTR};
@@ -266,7 +328,7 @@ mod imp {
     use windows::Win32::UI::Shell::IDataTransferManagerInterop;
     use windows_collections::IIterable;
 
-    use super::{plan_context_menu, ShareInfo};
+    use super::{plan_context_menu, MenuNode, MenuPlan, ShareInfo};
     use crate::engine::EngineState;
 
     /// Description shown under the title in the Share sheet.
@@ -605,33 +667,77 @@ mod imp {
         // that raised ContextMenuRequested (the UI thread).
         let menu = unsafe { args.MenuItems() }
             .map_err(|error| format!("cannot read the context menu: {error}"))?;
-        let mut count = 0u32;
-        unsafe { menu.Count(&mut count) }
-            .map_err(|error| format!("cannot read the context menu: {error}"))?;
-
-        let mut names = Vec::with_capacity(count as usize);
-        for index in 0..count {
-            let item = unsafe { menu.GetValueAtIndex(index) }
-                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
-            let mut raw = PWSTR::null();
-            unsafe { item.Name(&mut raw) }
-                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
-            names.push(webview2_com::take_pwstr(raw));
-        }
+        let items = read_menu_items(&menu)?;
 
         let doc_open = app
             .state::<EngineState>()
             .current_document_path()
             .is_ok();
-        let plan = plan_context_menu(&names, doc_open);
+        let plan = plan_context_menu(&items, doc_open);
+        apply_menu_plan(&menu, &plan, environment, app)
+    }
+
+    /// Read one menu level into a pure tree, including the children of
+    /// submenu items, so the planner can look inside "More tools" too.
+    fn read_menu_items(
+        items: &ICoreWebView2ContextMenuItemCollection,
+    ) -> Result<Vec<MenuNode>, String> {
+        let mut count = 0u32;
+        // SAFETY: the collection belongs to the current context-menu event
+        // and is only read on the UI thread.
+        unsafe { items.Count(&mut count) }
+            .map_err(|error| format!("cannot read the context menu: {error}"))?;
+        let mut nodes = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let item = unsafe { items.GetValueAtIndex(index) }
+                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+            let mut raw = PWSTR::null();
+            unsafe { item.Name(&mut raw) }
+                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+            let name = webview2_com::take_pwstr(raw);
+
+            let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
+            unsafe { item.Kind(&mut kind) }
+                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+            let children = if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU {
+                // SAFETY: only a submenu owns a children collection; it is
+                // read on the UI thread like the menu itself.
+                let child_items = unsafe { item.Children() }
+                    .map_err(|error| format!("cannot read submenu {name}: {error}"))?;
+                read_menu_items(&child_items)?
+            } else {
+                Vec::new()
+            };
+            nodes.push(MenuNode { name, children });
+        }
+        Ok(nodes)
+    }
+
+    /// Apply a plan to one menu level. Submenus are edited first: removing
+    /// a top-level item would shift the indices the submenu plans refer to.
+    fn apply_menu_plan(
+        items: &ICoreWebView2ContextMenuItemCollection,
+        plan: &MenuPlan,
+        environment: &ICoreWebView2Environment9,
+        app: &AppHandle,
+    ) -> Result<(), String> {
+        for (index, submenu_plan) in &plan.submenus {
+            // SAFETY: original indices are still valid here — nothing in
+            // this level has been removed yet.
+            let item = unsafe { items.GetValueAtIndex(*index as u32) }
+                .map_err(|error| format!("cannot read submenu at {index}: {error}"))?;
+            let children = unsafe { item.Children() }
+                .map_err(|error| format!("cannot read submenu at {index}: {error}"))?;
+            apply_menu_plan(&children, submenu_plan, environment, app)?;
+        }
         // Descending order keeps the earlier indices valid.
         for &index in plan.remove.iter().rev() {
-            unsafe { menu.RemoveValueAtIndex(index as u32) }
+            unsafe { items.RemoveValueAtIndex(index as u32) }
                 .map_err(|error| format!("cannot remove context-menu item {index}: {error}"))?;
         }
         if let Some(index) = plan.insert_at {
             let item = create_share_item(environment, app.clone())?;
-            unsafe { menu.InsertValueAtIndex(index as u32, &item) }
+            unsafe { items.InsertValueAtIndex(index as u32, &item) }
                 .map_err(|error| format!("cannot insert the Share menu item: {error}"))?;
         }
         Ok(())
@@ -686,9 +792,33 @@ use imp::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
-    fn names(items: &[&str]) -> Vec<String> {
-        items.iter().map(|item| item.to_string()).collect()
+    fn leaf(name: &str) -> MenuNode {
+        MenuNode {
+            name: name.to_string(),
+            children: Vec::new(),
+        }
+    }
+
+    fn leaves(items: &[&str]) -> Vec<MenuNode> {
+        items.iter().map(|item| leaf(item)).collect()
+    }
+
+    fn branch(name: &str, children: Vec<MenuNode>) -> MenuNode {
+        MenuNode {
+            name: name.to_string(),
+            children,
+        }
+    }
+
+    /// A plan for one menu level with no submenu edits.
+    fn level(remove: Vec<usize>, insert_at: Option<usize>) -> MenuPlan {
+        MenuPlan {
+            remove,
+            insert_at,
+            submenus: Vec::new(),
+        }
     }
 
     #[test]
@@ -734,49 +864,185 @@ mod tests {
 
     #[test]
     fn menu_without_share_item_keeps_everything() {
-        let plan = plan_context_menu(&names(&["copy", "print", "saveAs"]), false);
-        assert_eq!(plan, MenuPlan { remove: vec![], insert_at: None });
+        let items = leaves(&["copy", "print", "saveAs"]);
+        assert_eq!(plan_context_menu(&items, false), level(vec![], None));
     }
 
     #[test]
     fn share_item_is_removed_while_reading_nothing() {
-        let plan = plan_context_menu(&names(&["copy", "share", "print"]), false);
-        assert_eq!(plan, MenuPlan { remove: vec![1], insert_at: None });
+        let items = leaves(&["copy", "share", "print"]);
+        assert_eq!(
+            plan_context_menu(&items, false),
+            level(vec![1], None)
+        );
     }
 
     #[test]
     fn custom_item_replaces_share_when_a_document_is_open() {
-        let plan = plan_context_menu(&names(&["copy", "share", "print"]), true);
+        let items = leaves(&["copy", "share", "print"]);
         assert_eq!(
-            plan,
-            MenuPlan {
-                remove: vec![1],
-                insert_at: Some(1),
-            }
+            plan_context_menu(&items, true),
+            level(vec![1], Some(1))
         );
     }
 
     #[test]
     fn missing_share_item_is_appended_when_a_document_is_open() {
-        let plan = plan_context_menu(&names(&["copy", "print"]), true);
+        let items = leaves(&["copy", "print"]);
         assert_eq!(
-            plan,
-            MenuPlan {
-                remove: vec![],
-                insert_at: Some(2),
-            }
+            plan_context_menu(&items, true),
+            level(vec![], Some(2))
         );
     }
 
     #[test]
     fn every_share_named_item_is_removed() {
-        let plan = plan_context_menu(&names(&["share", "copy", "Share"]), true);
+        let items = leaves(&["share", "copy", "Share"]);
         assert_eq!(
-            plan,
+            plan_context_menu(&items, true),
+            level(vec![0, 2], Some(0))
+        );
+    }
+
+    #[test]
+    fn share_items_inside_submenus_are_removed_recursively() {
+        // This WebView2 build nests "Share" under "More tools"; the top
+        // level alone would miss it.
+        let items = vec![
+            leaf("copy"),
+            branch(
+                "moreTools",
+                vec![leaf("devTools"), leaf("Share"), leaf("print")],
+            ),
+            leaf("Share"),
+        ];
+        let plan = plan_context_menu(&items, false);
+        assert_eq!(plan.remove, vec![2], "the top-level Share is removed");
+        assert_eq!(plan.insert_at, None, "no document, no custom item");
+        assert_eq!(
+            plan.submenus,
+            vec![(1, level(vec![1], None))],
+            "the Share inside More tools must be removed too"
+        );
+    }
+
+    #[test]
+    fn submenus_are_scanned_at_any_depth() {
+        let items = vec![branch(
+            "moreTools",
+            vec![
+                leaf("devTools"),
+                branch("debug", vec![leaf("share"), leaf("performance")]),
+            ],
+        )];
+        assert_eq!(
+            plan_context_menu(&items, true),
             MenuPlan {
-                remove: vec![0, 2],
-                insert_at: Some(0),
+                remove: vec![],
+                insert_at: Some(1),
+                submenus: vec![(
+                    0,
+                    MenuPlan {
+                        remove: vec![],
+                        insert_at: None,
+                        submenus: vec![(1, level(vec![0], None))],
+                    },
+                )],
             }
+        );
+    }
+
+    #[test]
+    fn a_share_named_submenu_is_removed_as_a_whole() {
+        let items = vec![branch("Share", vec![leaf("share")])];
+        assert_eq!(
+            plan_context_menu(&items, false),
+            level(vec![0], None),
+            "removing the submenu makes its children irrelevant"
+        );
+    }
+
+    #[test]
+    fn untouched_submenus_add_no_plan_entries() {
+        let items = vec![branch("moreTools", vec![leaf("devTools")])];
+        assert_eq!(plan_context_menu(&items, false), level(vec![], None));
+    }
+
+    // --- Library lookup (share_recent) ---
+
+    fn engine_at(dir: &std::path::Path) -> EngineState {
+        let store = crate::engine::Store::open_at(dir.join("library.db")).expect("temp store");
+        EngineState::with_store(store)
+    }
+
+    fn engine_with_doc(dir: &std::path::Path, id: &str, path: &std::path::Path) -> EngineState {
+        let store = crate::engine::Store::open_at(dir.join("library.db")).expect("temp store");
+        store
+            .upsert_document(id, &path.to_string_lossy(), 1)
+            .expect("seed document");
+        EngineState::with_store(store)
+    }
+
+    #[test]
+    fn share_recent_resolves_a_known_id_to_the_stored_path() {
+        let tmp = TempDir::new("hearthside-share-known");
+        let dir = tmp.path();
+        let pdf = dir.join("shelf book.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4\n%%EOF\n").expect("write pdf");
+        // Seeded directly in the library: resolution must use the store row,
+        // not a currently open document (of which there is none).
+        let state = engine_with_doc(dir, "known-id", &pdf);
+
+        let resolved = state.recent_path("known-id").expect("known id");
+        assert_eq!(resolved, pdf, "the path must come from the library row");
+        let (target, file_name) = share_target(resolved).expect("existing file");
+        assert_eq!(target, pdf);
+        assert_eq!(file_name, "shelf book.pdf");
+    }
+
+    #[test]
+    fn share_recent_rejects_an_unknown_id() {
+        let tmp = TempDir::new("hearthside-share-unknown");
+        let state = engine_at(tmp.path());
+        let err = state.recent_path("not-in-the-library").unwrap_err();
+        assert_eq!(err, "unknown document");
+    }
+
+    #[test]
+    fn share_recent_reports_a_missing_file_as_file_not_found() {
+        let tmp = TempDir::new("hearthside-share-missing");
+        let dir = tmp.path();
+        let gone = dir.join("gone.pdf");
+        let state = engine_with_doc(dir, "gone-id", &gone);
+
+        let path = state
+            .recent_path("gone-id")
+            .expect("the library row still exists");
+        let err = share_target(path).unwrap_err();
+        assert!(
+            err.starts_with("file not found: ") && err.contains("gone.pdf"),
+            "a deleted shelf book must report the missing file: {err}"
+        );
+    }
+
+    #[test]
+    fn share_recent_refuses_a_relative_library_row_without_leaking_a_directory() {
+        let tmp = TempDir::new("hearthside-share-relative");
+        let dir = tmp.path();
+        let store = crate::engine::Store::open_at(dir.join("library.db")).expect("store");
+        store
+            .upsert_document("legacy", "books/legacy.pdf", 1)
+            .expect("upsert legacy row");
+        let state = EngineState::with_store(store);
+
+        // Exactly the lookup `share_recent` performs: a round-1 relative row
+        // is refused, never resolved against this process's cwd (a same-named
+        // file there must not be shared), and the error drops the directory.
+        let err = resolve_share_path(&state, "legacy").unwrap_err();
+        assert_eq!(err, "file not found: legacy.pdf");
+        assert!(
+            !err.contains("books"),
+            "the refusal must not name the row's directory: {err}"
         );
     }
 
@@ -789,13 +1055,8 @@ mod tests {
         use windows::core::{Interface, HSTRING};
         use windows::Storage::{IStorageItem, StorageFile};
 
-        let dir = std::env::temp_dir().join(format!(
-            "hearthside-share-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("share me.pdf");
+        let tmp = TempDir::new("hearthside-share-package");
+        let path = tmp.path().join("share me.pdf");
         std::fs::write(&path, b"%PDF-1.4\n%%EOF\n").expect("write temp pdf");
 
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(
@@ -830,6 +1091,5 @@ mod tests {
         drop(package);
         drop(item);
         drop(file);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
