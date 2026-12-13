@@ -2,12 +2,13 @@
 //! selection overlay (the PDF.js text-layer pattern from docs/research.md §4).
 //!
 //! Line coordinates are page points in the page's *unrotated* space
-//! (bottom-left origin) — the space PDFium's char boxes live in, where text
-//! reads left-to-right and geometric line grouping is correct. The page's
-//! intrinsic /Rotate is reported separately as `rotation_deg`; the frontend
-//! rotates the whole text layer to match the rendered bitmap (which PDFium
-//! renders with /Rotate applied). `page_width`/`page_height` are the
-//! *displayed* (post-rotation) dims, matching the bitmap.
+//! (bottom-left origin, shifted to the CropBox origin so they match the
+//! rendered bitmap) — the space where text reads left-to-right and geometric
+//! line grouping is correct. The page's intrinsic /Rotate is reported
+//! separately as `rotation_deg`; the frontend rotates the whole text layer to
+//! match the rendered bitmap (which PDFium renders with /Rotate applied).
+//! `page_width`/`page_height` are the *displayed* (post-rotation) dims,
+//! matching the bitmap.
 
 use pdfium_render::prelude::*;
 use serde::Serialize;
@@ -17,7 +18,7 @@ use super::pdfium_lock;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextLine {
-    /// Bottom-left corner in unrotated page points.
+    /// Bottom-left corner in crop-box-relative unrotated page points.
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -89,6 +90,20 @@ pub fn extract_text_page(document: &PdfDocument, index: u16) -> Result<TextPageI
         PdfPageRenderRotation::Degrees270 => 270,
     };
 
+    // PDFium's char boxes are in the page's original (MediaBox-origin) space,
+    // while the bitmap is rendered from the effective crop origin — cropped
+    // scans often start the CropBox away from (0, 0). Shift here, once,
+    // before line grouping and regardless of /Rotate, so selection and
+    // highlights land on the glyphs; the frontend then rotates this
+    // crop-relative space exactly as it rotates the bitmap. With no CropBox
+    // the effective box is the MediaBox, whose origin can be non-zero too.
+    let (origin_x, origin_y) = page
+        .boundaries()
+        .crop()
+        .or_else(|_| page.boundaries().media())
+        .map(|boundary| (boundary.bounds.left().value, boundary.bounds.bottom().value))
+        .unwrap_or((0.0, 0.0));
+
     let mut chars: Vec<CharBox> = Vec::new();
     let mut truncated = false;
     for ch in text.chars().iter() {
@@ -109,10 +124,10 @@ pub fn extract_text_page(document: &PdfDocument, index: u16) -> Result<TextPageI
         }
         chars.push(CharBox {
             c,
-            left: bounds.left().value,
-            right: bounds.right().value,
-            bottom: bounds.bottom().value,
-            top: bounds.top().value,
+            left: bounds.left().value - origin_x,
+            right: bounds.right().value - origin_x,
+            bottom: bounds.bottom().value - origin_y,
+            top: bounds.top().value - origin_y,
             font_size,
             angle_deg: ch.angle_degrees().unwrap_or(0.0),
         });
