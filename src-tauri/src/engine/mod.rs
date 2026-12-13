@@ -185,15 +185,28 @@ impl EngineState {
             }
             s
         });
-        self.store
-            .upsert_document(&id, &path.to_string_lossy(), page_count)?;
+        // Every early return from here on must drop `document` while holding
+        // PDFIUM_LOCK (FPDF_CloseDocument is FFI and PDFium is not
+        // thread-safe) — hence the explicit drops instead of `?`.
+        if let Err(e) = self
+            .store
+            .upsert_document(&id, &path.to_string_lossy(), page_count)
+        {
+            let _pdf = pdfium_lock();
+            drop(document);
+            return Err(e);
+        }
 
-        let mut guard = self
-            .doc
-            .lock()
-            .map_err(|_| "engine state poisoned".to_string())?;
+        let mut guard = match self.doc.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                let _pdf = pdfium_lock();
+                drop(document);
+                return Err("engine state poisoned".to_string());
+            }
+        };
         // Replacing the doc drops the old one — FPDF_CloseDocument is FFI
-        // too, so take the lock.
+        // too, so take the lock (order: doc → PDFIUM_LOCK).
         let _pdf = pdfium_lock();
         *guard = Some(EngineDoc {
             id: id.clone(),
@@ -225,6 +238,11 @@ impl EngineState {
     /// serving from the LRU cache when possible and prefetching neighbouring
     /// pages in the background. Returns PNG bytes.
     pub fn render_page_png(&self, index: u16, scale: f32) -> Result<Arc<Vec<u8>>, String> {
+        // Callers pass JS numbers through IPC; reject NaN/inf instead of
+        // letting them reach the size arithmetic (clamp would mask them).
+        if !scale.is_finite() {
+            return Err(format!("invalid render scale: {scale}"));
+        }
         let scale = scale.clamp(0.25, 4.0);
         let bucket = bucket_for_scale(scale);
         let key: CacheKey = (index, bucket);
@@ -463,6 +481,18 @@ impl EngineState {
     }
 }
 
+impl Drop for EngineState {
+    /// A prefetch thread may hold the last `Arc` clone of `doc`; whichever
+    /// drops the `EngineDoc` last must still close the document under
+    /// PDFIUM_LOCK. Taking `doc` before PDFIUM_LOCK keeps the established
+    /// lock order (a prefetch thread holds `doc` while it takes PDFIUM_LOCK).
+    fn drop(&mut self) {
+        let mut guard = self.doc.lock().unwrap_or_else(|e| e.into_inner());
+        let _pdf = pdfium_lock();
+        *guard = None;
+    }
+}
+
 fn render_uncached(
     doc: &Arc<Mutex<Option<EngineDoc>>>,
     index: u16,
@@ -472,6 +502,14 @@ fn render_uncached(
     let doc = guard.as_ref().ok_or("no document open")?;
     render_page_at(&doc.document, index, bucket_scale(bucket))
 }
+
+/// Hard cap for one rendered side, in pixels. Page dimensions come from the
+/// untrusted PDF, so without a budget a huge MediaBox makes PDFium allocate a
+/// multi-GB bitmap (and `as_image()` + PNG encoding allocate more) — merely
+/// opening a document could OOM us through prefetch.
+const MAX_RENDER_SIDE: f64 = 16_384.0;
+/// Hard cap for width × height (≈200 MB as RGBA).
+const MAX_RENDER_PIXELS: f64 = 50_000_000.0;
 
 fn render_page_at(
     document: &PdfDocument,
@@ -485,8 +523,31 @@ fn render_page_at(
             .get(index)
             .map_err(|_| format!("page {index} out of range"))?;
 
-        let width = (page.width().value * scale).round().max(1.0) as i32;
-        let height = (page.height().value * scale).round().max(1.0) as i32;
+        // Validate untrusted page geometry in f64 before any allocation.
+        let page_w = f64::from(page.width().value);
+        let page_h = f64::from(page.height().value);
+        let scale = f64::from(scale);
+        if !page_w.is_finite() || !page_h.is_finite() || page_w <= 0.0 || page_h <= 0.0 {
+            return Err(format!("page {index} has invalid dimensions"));
+        }
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(format!("invalid render scale: {scale}"));
+        }
+
+        // Downscale proportionally (never upscale) to fit the budget, so a
+        // pathological page still renders — just at lower resolution.
+        let want_w = page_w * scale;
+        let want_h = page_h * scale;
+        // Computing each ratio separately (instead of want_w * want_h)
+        // avoids overflow to inf for absurd pages.
+        let down = (MAX_RENDER_SIDE / want_w)
+            .min(MAX_RENDER_SIDE / want_h)
+            .min((MAX_RENDER_PIXELS / want_w / want_h).sqrt())
+            .min(1.0);
+        // floor() keeps the rounded size inside the budget; `max(1.0)` also
+        // absorbs the inf*0 = NaN case for extreme dimensions.
+        let width = (want_w * down).floor().max(1.0).min(MAX_RENDER_SIDE) as i32;
+        let height = (want_h * down).floor().max(1.0).min(MAX_RENDER_SIDE) as i32;
 
         let bitmap = page
             .render_with_config(
