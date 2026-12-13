@@ -17,7 +17,8 @@ no accounts, no tracking.
 | `mockup/index.html` | Self-contained interactive UI mockup (design prototype, throwaway code) |
 | `docs/research.md` | Research & architecture report: stack decisions, feasibility, risks, MVP spec, roadmap |
 | `docs/PROJECT_STATE.md` | Single source of truth for project status |
-| `tools/fetch-pdfium.sh` | Downloads the prebuilt PDFium library into `src-tauri/pdfium/` |
+| `tools/fetch-pdfium.sh` | Downloads the prebuilt PDFium library and its license files into `src-tauri/pdfium/` |
+| `tools/gen-third-party-notices.mjs` | Regenerates `src-tauri/THIRD_PARTY_NOTICES.txt` (the shipped license notices, also shown in the app) |
 | `tools/make-dev-book.mjs` | Generates the 3-page test PDF at `src-tauri/assets/dev-book.pdf` |
 | `tools/make-icon.mjs` | Generates `app-icon.png` (run `npx tauri icon app-icon.png` after changing it) |
 | `tools/flip-test/` | Puppeteer visual regression harness for the mockup |
@@ -76,6 +77,25 @@ Headless checks (no window needed):
 cd src-tauri && cargo test   # render pipeline, persistence, cache/prefetch,
                              # and a 300-page cold-open perf budget probe
 ```
+
+## Third-party notices
+
+The installer ships `src-tauri/THIRD_PARTY_NOTICES.txt`, and the app shows the
+same text under **Settings → Third-party licenses**. It covers the linked Rust
+crates, PDFium and the libraries compiled into `pdfium.dll`, the vendored
+StPageFlip fork, the Press Start 2P font, and SQLite.
+
+The file is generated — never edit it by hand. After changing a dependency
+(or after `tools/fetch-pdfium.sh` updates the PDFium license files):
+
+```bash
+tools/fetch-pdfium.sh                      # installs PDFium + licenses/ (if not done)
+node tools/gen-third-party-notices.mjs     # rewrites src-tauri/THIRD_PARTY_NOTICES.txt
+```
+
+`cargo test` runs the generator in `--check` mode, which exits non-zero when
+the committed file is out of date. Commit the regenerated file with the
+dependency change.
 
 ## End-to-end checks (Windows)
 
