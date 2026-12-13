@@ -11,3 +11,6 @@ tools/flip-test/shots/
 
 # PDFium prebuilt binary (fetched by tools/fetch-pdfium.sh)
 src-tauri/pdfium/
+
+# Tauri regenerates these on every build (tauri-build); the default template ignores them
+src-tauri/gen/schemas/
