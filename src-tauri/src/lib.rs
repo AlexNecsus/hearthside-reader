@@ -14,7 +14,6 @@ use tauri::{Emitter, Manager};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     engine::crash::install_hook();
-    instance::claim();
     // A shell launch / "Open with…" names the document as the first argument.
     // Mint its token before the webview exists, resolving a relative argument
     // against this startup cwd (so a later chdir cannot retarget it). The
@@ -76,18 +75,34 @@ pub fn run() {
             // Each instance needs its own WebView2 user data folder: UDFs
             // are exclusive per process, but Tauri's default is shared —
             // the second instance crashed at webview creation (crash.log
-            // 0x8007139F). Per-slot dirs stay unique by the same mutex
-            // guarantee that assigns slots; capped instances get a temp dir.
-            let suffix = match crate::instance::slot() {
-                Some(n) => format!("instance-{n}"),
-                None => format!("cap-{}", std::process::id()),
+            // 0x8007139F). Per-slot dirs stay unique because the slot lock
+            // file is held for the process lifetime (instance.rs); capped
+            // instances get a pid-unique temp dir. Test/portable runs keep
+            // both inside the same throwaway data dir as library.db.
+            let webview_root =
+                match engine::data_dir_override(std::env::var_os(engine::DATA_DIR_ENV)) {
+                    Some(root) => root.join("webview"),
+                    None => app.path().app_local_data_dir()?,
+                };
+            let claim = instance::claim(&webview_root.join("slots"));
+            // Only a genuinely full house gets the cap notice + auto-close.
+            // An I/O error while claiming is not the cap: log it and run with
+            // a throwaway profile instead of refusing to open a window.
+            // Slot folders are named `window-N`, not `instance-N`: an old
+            // build (named mutexes) can run at the same time and still use
+            // instance-N, and two processes must never share a UDF. Nothing
+            // is stored in the WebView2 profile, so a fresh folder is
+            // harmless; old instance-* folders are left alone because a
+            // running old build may still use them.
+            let suffix = match claim {
+                instance::ClaimResult::Slot(guard) => format!("window-{}", guard.number()),
+                instance::ClaimResult::Full => format!("cap-{}", std::process::id()),
+                instance::ClaimResult::Unavailable(error) => {
+                    eprintln!("warning: window slot unavailable: {error}");
+                    format!("unavailable-{}", std::process::id())
+                }
             };
-            // Test/portable runs keep the WebView2 profile inside the same
-            // throwaway data dir as library.db and crash.log.
-            let data_dir = match engine::data_dir_override(std::env::var_os(engine::DATA_DIR_ENV)) {
-                Some(root) => root.join("webview").join(&suffix),
-                None => app.path().app_local_data_dir().map(|d| d.join(suffix))?,
-            };
+            let data_dir = webview_root.join(&suffix);
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title("Hearthside Reader")
                 .inner_size(1100.0, 760.0)

@@ -1436,21 +1436,35 @@ function moonPhaseIndex(date = new Date()) {
   return Math.round(frac * 8) % 8;
 }
 
-// Window identity: this process claimed a numbered slot (1..=5) via a
-// named mutex at startup. Show the chip + OS title; when the cap is hit
-// (no slot), show the notice and close this window shortly after.
+// Window identity: this process claimed a numbered slot (1..=5) by holding
+// <data dir>/slots/slot-N.lock at startup. Show the chip + OS title. Only a
+// genuinely full house (`full`) gets the notice and auto-close; a claim that
+// failed for another reason (I/O error) still runs normally, just unnumbered.
+// `data-window-slot` is the boot marker for the e2e harness: chip-or-notice
+// cannot tell a slotless-but-working start from a boot that never got this far.
 async function initWindowSlot() {
-  const slot = await invoke('window_slot').catch(() => null);
-  if (!slot) {
-    document.getElementById('cap-notice').hidden = false;
-    setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 3500);
-    return false;
+  const claim = await invoke('window_slot').catch((error) => ({
+    slot: null,
+    full: false,
+    error: String(error),
+  }));
+  if (claim?.slot == null) {
+    if (claim?.full) {
+      document.documentElement.dataset.windowSlot = 'full';
+      document.getElementById('cap-notice').hidden = false;
+      setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 3500);
+      return false;
+    }
+    document.documentElement.dataset.windowSlot = 'unavailable';
+    console.warn('window slot unavailable:', claim?.error ?? 'unknown error');
+    return true;
   }
+  document.documentElement.dataset.windowSlot = 'slot';
   const chip = document.getElementById('win-chip');
   chip.hidden = false;
-  chip.dataset.slot = slot;
-  chip.textContent = slot;
-  window.__TAURI__.window.getCurrentWindow().setTitle(`Hearthside Reader #${slot}`);
+  chip.dataset.slot = claim.slot;
+  chip.textContent = claim.slot;
+  window.__TAURI__.window.getCurrentWindow().setTitle(`Hearthside Reader #${claim.slot}`);
   return true;
 }
 
