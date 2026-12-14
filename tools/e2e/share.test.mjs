@@ -7,7 +7,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  removeDataDir,
+  seedShelf,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -23,7 +31,7 @@ const DRY_RUN_STATUS = (fileName) => `Would share ${fileName} (1 item)`;
 const STATUS_IS = (text) =>
   `document.getElementById('status').textContent === ${JSON.stringify(text)}`;
 
-// openFromShelf only waits for the reader to appear. Sharing before the
+// waitForReader only waits for the reader to appear. Sharing before the
 // first page renders races the "Opening…"/"Rendering…" status line, so wait
 // until the page is on screen and the status line has settled.
 async function waitForReaderReady(app) {
@@ -79,20 +87,26 @@ async function pressEscape(app) {
 }
 
 test('toolbar Share and Ctrl+Shift+S name the open PDF', { skip }, async (t) => {
-  const app = await launchApp({ env: DRY_RUN });
-  t.after(() => app.close());
-
-  const pdfPath = writePdf(path.join(app.dataDir, 'share-check.pdf'), [
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  // The PDF must exist before launch: the command line is how the suite
+  // stands in for the native picker (no command accepts a path any more).
+  const pdfPath = writePdf(path.join(dataDir, 'share-check.pdf'), [
     { text: 'Share check page 1' },
     { text: 'Share check page 2' },
   ]);
+  app = await launchApp({ dataDir, args: [pdfPath], env: DRY_RUN });
 
-  // Seed the shelf through the real backend, reload, then open the book the
-  // way a user does.
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await app.waitFor(`document.getElementById('stage').hidden === true`, 5000);
-  await openFromShelf(app, 'share-check.pdf');
+  await waitForReader(app, 'share-check.pdf');
   await waitForReaderReady(app);
 
   const expectedStatus = DRY_RUN_STATUS('share-check.pdf');
@@ -185,19 +199,25 @@ test('Share with no document open reports an error and keeps running', { skip },
 });
 
 test('shelf right-click menu shares the right-clicked book', { skip }, async (t) => {
-  const app = await launchApp({ env: DRY_RUN });
-  t.after(() => app.close());
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  const aPath = writePdf(path.join(dataDir, 'shelf-a.pdf'), [{ text: 'Shelf A' }]);
+  const bPath = writePdf(path.join(dataDir, 'shelf-b.pdf'), [{ text: 'Shelf B' }]);
 
-  const aPath = writePdf(path.join(app.dataDir, 'shelf-a.pdf'), [{ text: 'Shelf A' }]);
-  const bPath = writePdf(path.join(app.dataDir, 'shelf-b.pdf'), [{ text: 'Shelf B' }]);
-
-  // Seed both books, then close the document: a fresh start has a shelf but
+  // Seed both books in separate launches, then start clean: a shelf with
   // nothing open — the state in which the shelf used to have no way to
   // share at all.
-  await app.invoke('open_document', { path: aPath, password: null });
-  await app.invoke('open_document', { path: bPath, password: null });
-  await app.invoke('close_document');
-  await app.reload();
+  await seedShelf(dataDir, [aPath, bPath]);
+  app = await launchApp({ dataDir, env: DRY_RUN });
   await app.waitFor(`Array.from(document.querySelectorAll('.book')).length === 2`, 10_000);
 
   const noDoc = await app.evaluate(`window.__TAURI__.core
@@ -262,6 +282,13 @@ test('shelf right-click menu shares the right-clicked book', { skip }, async (t)
     'sharing from the shelf must not open the book',
   );
 
+  // The menu's Open item reopens the right-clicked book by library id.
+  await rightClickBook(app, 'shelf-a.pdf');
+  await app.waitFor(SHELF_MENU_OPEN, 5000);
+  await app.evaluate(`document.getElementById('shelf-menu-open').click()`);
+  assert.equal(await app.evaluate(SHELF_MENU_CLOSED), true, 'opening closes the menu');
+  await waitForReader(app, 'shelf-a.pdf');
+
   assert.deepEqual(
     app.logs().filter(isCspViolation).slice(violationsBefore),
     [],
@@ -270,24 +297,33 @@ test('shelf right-click menu shares the right-clicked book', { skip }, async (t)
 });
 
 test('shelf share names the right-clicked book, not the open one', { skip }, async (t) => {
-  const app = await launchApp({ env: DRY_RUN });
-  t.after(() => app.close());
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  const aPath = writePdf(path.join(dataDir, 'shelf-a.pdf'), [{ text: 'Shelf A' }]);
+  const bPath = writePdf(path.join(dataDir, 'shelf-b.pdf'), [{ text: 'Shelf B' }]);
 
-  const aPath = writePdf(path.join(app.dataDir, 'shelf-a.pdf'), [{ text: 'Shelf A' }]);
-  const bPath = writePdf(path.join(app.dataDir, 'shelf-b.pdf'), [{ text: 'Shelf B' }]);
-  // A is the most recently opened, so A is what the engine would share.
-  await app.invoke('open_document', { path: aPath, password: null });
-  await app.invoke('open_document', { path: bPath, password: null });
-  await app.invoke('open_document', { path: aPath, password: null });
-  await app.reload();
-  await app.waitFor(`Array.from(document.querySelectorAll('.book')).length === 2`, 10_000);
+  // B goes on the shelf first; A is launched last with its PDF on the command
+  // line, so A is both the open document and the most recently opened book.
+  await seedShelf(dataDir, [bPath]);
+  app = await launchApp({ dataDir, args: [aPath], env: DRY_RUN });
+  await waitForReader(app, 'shelf-a.pdf');
+  await waitForReaderReady(app);
 
   // Read A, then return to the shelf. showShelf() deliberately leaves A
-  // open in the engine; sharing B must ignore it.
-  await openFromShelf(app, 'shelf-a.pdf');
-  await waitForReaderReady(app);
+  // open in the engine; sharing B must ignore it. The shelf re-renders here,
+  // now that opening A has also registered it, so it lists both books.
   await app.evaluate(`document.getElementById('logo').click()`);
   await app.waitFor(`document.getElementById('shelf').hidden === false`, 5000);
+  await app.waitFor(`Array.from(document.querySelectorAll('.book')).length === 2`, 10_000);
 
   const stillOpen = await app.invoke('share_document');
   assert.equal(stillOpen.fileName, 'shelf-a.pdf', 'A must still be the open document');

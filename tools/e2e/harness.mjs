@@ -559,3 +559,21 @@ export async function openFromShelf(app, fileName) {
   await clickShelfBook(app, fileName);
   await app.waitFor(`document.getElementById('stage').hidden === false`, 20_000);
 }
+
+/**
+ * Put one or more books on the shelf of an existing data directory. Each book
+ * is launched once with its PDF on the command line — the suite's stand-in
+ * for the native picker — then the app quits keeping library.db for the
+ * caller's next launch. Books are seeded in the given order, so the last one
+ * is the most recently opened. The caller owns the data dir from here on.
+ */
+export async function seedShelf(dataDir, pdfPaths) {
+  for (const pdfPath of pdfPaths) {
+    const app = await launchApp({ dataDir, args: [pdfPath] });
+    try {
+      await waitForReader(app, path.basename(pdfPath));
+    } finally {
+      await app.close({ keepDataDir: true });
+    }
+  }
+}
