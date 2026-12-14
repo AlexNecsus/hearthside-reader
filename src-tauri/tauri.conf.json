@@ -27,7 +27,8 @@
       "pdfium/LICENSE.pdfium": "pdfium/LICENSE.pdfium",
       "pdfium/LICENSE.pdfium-binaries": "pdfium/LICENSE.pdfium-binaries",
       "pdfium/licenses/*": "pdfium/licenses",
-      "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+      "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
+      "assets/dev-book.pdf": "assets/dev-book.pdf"
     }
   }
 }
