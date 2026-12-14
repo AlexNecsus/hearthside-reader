@@ -149,6 +149,9 @@ async function showPage(index) {
     // beat (the "millisecond of previous page" flicker). decode() resolves
     // once pixels are ready; errors fall through to the status line.
     try { await img.decode(); } catch { /* decode failures surface via status */ }
+    // A zoom/fit settle while the blob decoded starts a newer request; this
+    // one's layout, text layer and prefetch would now be stale.
+    if (my !== requestId) return; // settled or superseded while decoding
     // the wrap owns this page's size; the img fills it (slide stage)
     const [pageW, pageH] = pageSize();
     pageWrap.style.width = `${Math.round(pageW * css)}px`;
@@ -1256,14 +1259,26 @@ function sizeSlideSlot(el, target) {
   el.style.bottom = 'auto';
 }
 
+// Translation currently painted on a slot. A slot can still be mid-bounce
+// from an aborted turn when the next one starts, and getBoundingClientRect
+// includes that transform.
+function currentTranslateX(el) {
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === 'none') return 0;
+  return new DOMMatrixReadOnly(transform).m41;
+}
+
 // Travel that moves a slot wholly outside the clip on its `dir` side,
 // measured from the laid-out box rather than assumed equal to the clip: a
 // mixed-size document's incoming page can be wider or narrower than the
 // page on screen, and both need their own distance to start and end hidden.
+// Subtract any in-flight translation, or an abort's bounce would shorten
+// the measured travel and leave the outgoing page partly visible.
 function offscreenOffset(el, dir) {
   const clip = el.parentElement.getBoundingClientRect();
   const r = el.getBoundingClientRect();
-  const gap = dir > 0 ? clip.right - r.left : clip.left - r.right;
+  const dx = currentTranslateX(el);
+  const gap = dir > 0 ? clip.right - (r.left - dx) : clip.left - (r.right - dx);
   // 1 px of guard so subpixel layout cannot leave a sliver at rest.
   return dir > 0 ? Math.ceil(gap) + 1 : Math.floor(gap) - 1;
 }
@@ -1372,6 +1387,11 @@ pageWrap.addEventListener('pointerdown', (e) => {
   else return;
   if (dir > 0 && pageIndex >= doc.pageCount - 1) return;
   if (dir < 0 && pageIndex <= 0) return;
+  // A previous abort may still be bouncing back with a restore timeout
+  // pending; settle it (and invalidate its token) before this gesture hides
+  // the layers, or the old timeout would hide the incoming slot and unhide
+  // the text layer/ribbon mid-drag.
+  settleSlide();
   spGrab = { dir, x0: e.clientX, w: r.width, started: false, dx: 0 };
   e.preventDefault();
 });
