@@ -1,0 +1,5 @@
+https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
+webview2-com-sys 0.39.1's package ships no license file. The commit above is
+the one the crate was published from (recorded in the package's
+.cargo_vcs_info.json; repository https://github.com/wravery/webview2-rs).
+LICENSE is the repository's root MIT license.

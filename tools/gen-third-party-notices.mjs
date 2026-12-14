@@ -8,8 +8,16 @@
 // closure of the `hearthside` package — i.e. exactly the crates linked into
 // the executable. For every crate the generated file records name, version,
 // declared SPDX license expression, repository and the full text of the
-// license files (LICENSE*, COPYING*, NOTICE*) shipped in the crate directory.
-// Crates sharing an identical set of license texts are grouped.
+// license files shipped in the crate directory (LICENSE*, COPYING*, NOTICE*,
+// plus `package.license_file` when the manifest names one). Crates sharing an
+// identical set of license texts are grouped.
+//
+// Some upstream packages ship no license file at all. For those, the
+// checked-in overrides under tools/third-party-licenses/<crate>-<version>/
+// supply the upstream text, each with a SOURCE file naming the exact
+// tag/commit-pinned URL it came from. Generation fails if any crate in the
+// closure has neither a shipped license file nor an override: no component
+// may be listed with only its SPDX expression.
 //
 // It also appends the notices for the non-Rust components: PDFium and the
 // libraries compiled into pdfium.dll (fetched into src-tauri/pdfium/ by
@@ -35,6 +43,7 @@ const MANIFEST = path.join(REPO_ROOT, 'src-tauri', 'Cargo.toml');
 const OUTPUT = path.join(REPO_ROOT, 'src-tauri', 'THIRD_PARTY_NOTICES.txt');
 const PDFIUM_DIR = path.join(REPO_ROOT, 'src-tauri', 'pdfium');
 const PDFIUM_LICENSES_DIR = path.join(PDFIUM_DIR, 'licenses');
+const OVERRIDES_DIR = path.join(REPO_ROOT, 'tools', 'third-party-licenses');
 const STPAGEFLIP_LICENSE = path.join(REPO_ROOT, 'src', 'vendor', 'LICENSE.StPageFlip');
 const FONT_OFL = path.join(REPO_ROOT, 'src', 'assets', 'fonts', 'OFL.txt');
 
@@ -166,6 +175,29 @@ function normalDependencyClosure(metadata, { includeProcMacros = false } = {}) {
 // LICENSE, LICENCE, LICENSE-MIT, LICENSE.md, COPYING, NOTICE, ... (any case).
 const LICENSE_FILE_RE = /^(?:licen[cs]e|copying|notice)/i;
 
+function relativeForDisplay(file) {
+  return path.relative(REPO_ROOT, file).split(path.sep).join('/');
+}
+
+function readLicenseFile(file, name) {
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (error) {
+    fail(`cannot read license file ${relativeForDisplay(file)}: ${error.message}`);
+  }
+  if (!stat.isFile()) fail(`license file ${relativeForDisplay(file)} is not a regular file`);
+  return {
+    name,
+    text: normalizeText(fs.readFileSync(file, 'utf8')),
+    path: path.resolve(file),
+  };
+}
+
+function compareLicenseFiles(a, b) {
+  return compareStrings(a.name.toLowerCase(), b.name.toLowerCase());
+}
+
 function readLicenseFiles(dir) {
   let names;
   try {
@@ -174,7 +206,7 @@ function readLicenseFiles(dir) {
     fail(`cannot read crate directory ${dir}: ${error.message}`);
   }
   const files = [];
-  for (const name of names.sort((a, b) => compareStrings(a.toLowerCase(), b.toLowerCase()))) {
+  for (const name of names) {
     if (!LICENSE_FILE_RE.test(name)) continue;
     const file = path.join(dir, name);
     let stat;
@@ -183,25 +215,118 @@ function readLicenseFiles(dir) {
     } catch {
       continue;
     }
-    if (stat.isFile()) files.push({ name, text: normalizeText(fs.readFileSync(file, 'utf8')) });
+    if (stat.isFile()) {
+      files.push({
+        name,
+        text: normalizeText(fs.readFileSync(file, 'utf8')),
+        path: path.resolve(file),
+      });
+    }
   }
-  return files;
+  return files.sort(compareLicenseFiles);
+}
+
+/**
+ * The checked-in license override for a crate, if any.
+ *
+ * tools/third-party-licenses/<crate>-<version>/ holds the upstream license
+ * file(s) plus a SOURCE file whose non-empty lines name the exact
+ * tag/commit-pinned URL(s) the texts came from (and may explain how they were
+ * obtained). Returns null when there is no override directory.
+ */
+function readOverride(crate) {
+  const dir = path.join(OVERRIDES_DIR, `${crate.name}-${crate.version}`);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    fail(`cannot read license override ${relativeForDisplay(dir)}: ${error.message}`);
+  }
+
+  const files = names
+    .filter((name) => name !== 'SOURCE' && LICENSE_FILE_RE.test(name))
+    .map((name) => readLicenseFile(path.join(dir, name), name))
+    .sort(compareLicenseFiles);
+  if (files.length === 0) {
+    fail(
+      `license override ${relativeForDisplay(dir)} contains no license file ` +
+        '(expected a LICENSE, COPYING or NOTICE file)',
+    );
+  }
+
+  let source;
+  try {
+    source = normalizeText(fs.readFileSync(path.join(dir, 'SOURCE'), 'utf8'))
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  } catch (error) {
+    fail(
+      `license override ${relativeForDisplay(dir)} has no readable SOURCE file ` +
+        `naming the upstream URL(s): ${error.message}`,
+    );
+  }
+  if (source.length === 0) {
+    fail(`license override ${relativeForDisplay(dir)}/SOURCE is empty`);
+  }
+
+  return { files, source };
 }
 
 function crateRecords(metadata) {
   return normalDependencyClosure(metadata)
     .map((pkg) => {
       const dir = path.dirname(pkg.manifest_path);
-      return {
+      const files = readLicenseFiles(dir);
+      const licenseFile = pkg.license_file ?? null;
+
+      // A manifest may point at a license file whose name the LICENSE_FILE_RE
+      // scan would not pick up. Read it too, unless it is already present.
+      if (licenseFile) {
+        const resolved = path.isAbsolute(licenseFile)
+          ? licenseFile
+          : path.join(dir, licenseFile);
+        const seen = new Set(files.map((file) => file.path));
+        if (!seen.has(path.resolve(resolved))) {
+          const display = path.relative(dir, resolved).split(path.sep).join('/');
+          files.push(readLicenseFile(resolved, display));
+          files.sort(compareLicenseFiles);
+        }
+      }
+
+      const crate = {
         name: pkg.name,
         version: pkg.version,
         license: pkg.license ?? null,
-        licenseFile: pkg.license_file ?? null,
+        licenseFile,
         repository: pkg.repository ?? null,
-        files: readLicenseFiles(dir),
+        files,
+        override: null,
       };
+      if (files.length === 0) {
+        crate.override = readOverride(crate);
+        if (crate.override) crate.files = crate.override.files;
+      }
+      return crate;
     })
     .sort(compareCrates);
+}
+
+/**
+ * No crate may reach the notices with only an SPDX expression: it needs real
+ * copyright/permission text, either shipped by its package or checked in
+ * under tools/third-party-licenses/.
+ */
+function assertEveryCrateHasLicenseText(crates) {
+  const missing = crates.filter((crate) => crate.files.length === 0);
+  if (missing.length === 0) return;
+  fail(
+    `no license text for ${missing.map((crate) => `${crate.name} ${crate.version}`).join(', ')}: ` +
+      'the package ships no LICENSE/COPYING/NOTICE file and there is no override under ' +
+      'tools/third-party-licenses/<crate>-<version>/. Add the upstream license file(s) ' +
+      'and a SOURCE file naming the exact tag/commit-pinned URL(s).',
+  );
 }
 
 function licenseExpression(crate) {
@@ -213,6 +338,10 @@ function licenseExpression(crate) {
 function crateLines(crate, indent = '  ') {
   const lines = [`${indent}${crate.name} ${crate.version} — ${licenseExpression(crate)}`];
   lines.push(`${indent}  repository: ${crate.repository ?? '(none declared)'}`);
+  if (crate.override) {
+    lines.push(`${indent}  license source:`);
+    for (const line of crate.override.source) lines.push(`${indent}    ${line}`);
+  }
   return lines;
 }
 
@@ -228,18 +357,16 @@ function appendLicenseFiles(lines, files) {
 
 function rustCratesSection(metadata) {
   const crates = crateRecords(metadata);
-  const withFiles = new Map();
-  const withoutFiles = [];
+  assertEveryCrateHasLicenseText(crates);
+
+  const groupsByText = new Map();
   for (const crate of crates) {
-    if (crate.files.length === 0) {
-      withoutFiles.push(crate);
-      continue;
-    }
     const key = crate.files.map((file) => `${file.name}\u0000${file.text}`).join('\u0000\u0000');
-    if (!withFiles.has(key)) withFiles.set(key, []);
-    withFiles.get(key).push(crate);
+    if (!groupsByText.has(key)) groupsByText.set(key, []);
+    groupsByText.get(key).push(crate);
   }
-  const groups = [...withFiles.values()].sort((a, b) => compareCrates(a[0], b[0]));
+  const groups = [...groupsByText.values()].sort((a, b) => compareCrates(a[0], b[0]));
+  const overrideCount = crates.filter((crate) => crate.override !== null).length;
 
   const lines = [];
   lines.push(RULE);
@@ -250,13 +377,22 @@ function rustCratesSection(metadata) {
     `Hearthside Reader's Windows executable (${WINDOWS_TARGET}) links the Rust`,
   );
   lines.push(
-    'crates listed below. Crates that ship an identical set of license files are',
+    'crates listed below. Crates that share an identical set of license files are',
   );
   lines.push(
-    'grouped so each license text is reproduced once. The license expression is',
+    'grouped so each license text is reproduced once. Where an upstream package',
   );
   lines.push(
-    "the crate's own declaration in its Cargo.toml metadata.",
+    'ships no license file of its own, the text comes from the checked-in',
+  );
+  lines.push(
+    'tools/third-party-licenses/<crate>-<version>/ override, which names the exact',
+  );
+  lines.push(
+    'tag/commit-pinned upstream source. The license expression is the crate\'s own',
+  );
+  lines.push(
+    'declaration in its Cargo.toml metadata.',
   );
 
   groups.forEach((group, index) => {
@@ -273,28 +409,7 @@ function rustCratesSection(metadata) {
     appendLicenseFiles(lines, group[0].files);
   });
 
-  if (withoutFiles.length > 0) {
-    lines.push('');
-    lines.push(RULE);
-    lines.push('RUST CRATES WHOSE PACKAGE SHIPS NO LICENSE FILE');
-    lines.push(RULE);
-    lines.push('');
-    lines.push(
-      'These crates declare their license in Cargo.toml but contain no',
-    );
-    lines.push(
-      'LICENSE, COPYING or NOTICE file in the crate directory. The declaration',
-    );
-    lines.push(
-      'below (also recorded in the crates.io metadata for the exact version) applies.',
-    );
-    for (const crate of withoutFiles) {
-      lines.push('');
-      lines.push(...crateLines(crate));
-    }
-  }
-
-  return { lines, crateCount: crates.length, groupCount: groups.length, withoutCount: withoutFiles.length };
+  return { lines, crateCount: crates.length, groupCount: groups.length, overrideCount };
 }
 
 function mplSection(metadata) {
@@ -505,7 +620,7 @@ function build() {
     text: lines.join('\n'),
     crateCount: rust.crateCount,
     groupCount: rust.groupCount,
-    withoutCount: rust.withoutCount,
+    overrideCount: rust.overrideCount,
   };
 }
 
@@ -517,7 +632,7 @@ function main() {
     fail(`unknown option(s): ${unknown.join(' ')}\nusage: node tools/gen-third-party-notices.mjs [--check]`);
   }
 
-  const { text, crateCount, groupCount, withoutCount } = build();
+  const { text, crateCount, groupCount, overrideCount } = build();
 
   if (check) {
     const relative = path.relative(REPO_ROOT, OUTPUT);
@@ -531,7 +646,8 @@ function main() {
     const expected = normalizeText(text);
     if (actual === expected) {
       console.log(
-        `ok: ${relative} is up to date (${crateCount} crates, ${groupCount} license groups)`,
+        `ok: ${relative} is up to date (${crateCount} crates, ` +
+          `${groupCount} license groups, ${overrideCount} overrides)`,
       );
       return;
     }
@@ -557,7 +673,7 @@ function main() {
   fs.writeFileSync(OUTPUT, text, 'utf8');
   console.log(
     `wrote ${path.relative(REPO_ROOT, OUTPUT)}: ${crateCount} crates, ` +
-      `${groupCount} license groups, ${withoutCount} crates without license files`,
+      `${groupCount} license groups, ${overrideCount} license overrides`,
   );
 }
 
