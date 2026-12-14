@@ -15,6 +15,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Amin Obukhov",
+    "copyright": "Copyright © 2026 Amin Obukhov",
+    "category": "Productivity",
+    "shortDescription": "A cozy pixel-art desktop PDF reader",
+    "homepage": "https://github.com/AlexNecsus/hearthside-reader",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
