@@ -1,11 +1,6 @@
-use hearthside_lib::engine::store::Store;
-use hearthside_lib::engine::EngineState;
+mod common;
 
-fn temp_engine(tag: &str) -> EngineState {
-    let path = std::env::temp_dir().join(format!("hearthside-test-{tag}-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    EngineState::with_store(Store::open_at(path).expect("temp store"))
-}
+use common::temp_engine;
 
 #[test]
 fn bookmark_toggle_list_and_caption() {
