@@ -4,9 +4,8 @@ A cozy pixel-art desktop PDF reader — SumatraPDF's speed and simplicity,
 wrapped in a calm, retro reading-room atmosphere. Rust-centered, local-first,
 no accounts, no tracking.
 
-> Status: **M2 — text layer** (selection overlay, scanned/encrypted handling).
-> See `docs/PROJECT_STATE.md` for where we are and `docs/research.md` for
-> the full plan.
+> Status: **v1.0.0 shipped**. See `docs/PROJECT_STATE.md` for where the
+> project stands and `docs/research.md` for the full plan.
 
 ## What's here
 
@@ -25,8 +24,17 @@ no accounts, no tracking.
 
 ## Running the app (dev)
 
-Prerequisites: [Rust](https://rustup.rs), Node.js, and the WebView2 runtime
-(preinstalled on Windows 10/11). Then, from the repo root:
+Prerequisites:
+
+- [Rust](https://rustup.rs) with the **MSVC C++ Build Tools** on Windows
+  (the default `x86_64-pc-windows-msvc` toolchain needs `link.exe`; install
+  "Desktop development with C++" in the Visual Studio Build Tools).
+- Node.js (for the Tauri CLI and the asset tooling in `tools/`).
+- The WebView2 runtime (preinstalled on Windows 10/11).
+- A bash shell with `curl`, `tar` and `sha256sum` for
+  `tools/fetch-pdfium.sh` (Git Bash on Windows).
+
+Then, from the repo root:
 
 ```bash
 tools/fetch-pdfium.sh   # one-time: downloads the PDFium DLL (BSD-3-Clause)
@@ -34,9 +42,13 @@ npm install             # one-time: fetches the Tauri CLI
 npm run dev             # builds the Rust core and opens the app
 ```
 
-The app opens the bundled dev book (`src-tauri/assets/dev-book.pdf`) on
-launch. Open any real PDF with the **Open…** button or by dropping the file
-onto the window.
+`cargo test` renders real pages through the same DLL, so run
+`tools/fetch-pdfium.sh` before the headless checks.
+
+The app boots to your shelf. An empty library offers **Open the sample
+book** — `src-tauri/assets/dev-book.pdf`, bundled as an app resource in
+release builds. Open any real PDF with the **Open…** button or by dropping
+the file onto the window.
 
 - **Pages:** ‹ › buttons, ←/→ / PgUp/PgDn / Home/End / Space, or the scroll
   wheel. When zoomed in past the window, the wheel scrolls within the page.
@@ -68,14 +80,16 @@ onto the window.
   lose state) and restored on reopen.
 
 Test fixtures in `src-tauri/assets/` (drop onto the window): `dev-book.pdf`
-(boot default), `test-corpus.pdf` (two-column / rotated / CJK / scanned
+(the sample book), `test-corpus.pdf` (two-column / rotated / CJK / scanned
 pages), `locked-book.pdf` (encrypted; password `hearthside`).
 
 Headless checks (no window needed):
 
 ```bash
-cd src-tauri && cargo test   # render pipeline, persistence, cache/prefetch,
-                             # and a 300-page cold-open perf budget probe
+cargo test --manifest-path src-tauri/Cargo.toml   # render pipeline,
+                                                  # persistence, cache/prefetch,
+                                                  # and a 300-page cold-open
+                                                  # perf budget probe
 ```
 
 ## Third-party notices
@@ -96,12 +110,22 @@ node tools/gen-third-party-notices.mjs     # rewrites src-tauri/THIRD_PARTY_NOTI
 `cargo test` runs the generator in `--check` mode, which exits non-zero when
 the committed file is out of date. Commit the regenerated file with the
 dependency change.
+## Troubleshooting (Windows)
+
+- **The repo path contains `&`:** npm's `.cmd` shims mis-quote such paths, so
+  `npm run dev` / `npx tauri` can fail to find the CLI. Call it directly:
+  `node node_modules/@tauri-apps/cli/tauri.js dev` (same for `build`).
+- **MSI bundler on such a path:** WiX fails; build only the NSIS installer:
+  `node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis`.
+- **`cargo test` reports PDFium missing:** run `tools/fetch-pdfium.sh` first
+  (see prerequisites).
 
 ## End-to-end checks (Windows)
 
 The e2e suite drives the real release app through WebView2's DevTools
-protocol: CSP/IPC regressions, a hostile PDF opened through the shelf, and
-page/text-layer alignment. It opens real windows briefly.
+protocol: CSP/IPC regressions, a hostile PDF opened through the shelf,
+page/text-layer alignment, and the bundled sample book plus the runtime
+version string. It opens real windows briefly.
 
 ```bash
 # build the release exe the harness drives
@@ -156,17 +180,15 @@ If fonts or state look stale after an update, hard-refresh with **Ctrl+Shift+R**
 
 The flip engine is a vendored MIT-licensed fork of
 [StPageFlip](https://github.com/Nodlik/StPageFlip) (in `mockup/vendor/`) —
-no internet needed for the mockup; only the pixel font loads from a CDN.
-- **Bookmark:** ribbon button toggles; list button opens the bookmark drawer
-- **Highlight:** select text on the page → color popup; click a highlight to remove
-- **Title bar:** theme (dark/light) and motion (full/reduced/off) toggles
+no internet is needed for the flip engine; only the pixel font loads from
+Google Fonts.
 
-## Planned stack
+## Stack
 
 Tauri v2 (Rust core) · PDFium via `pdfium-render` (prebuilt binaries from
 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries),
-pinned in `tools/fetch-pdfium.sh`) · SQLite sidecar storage (M1+).
-Rationale and alternatives are in `docs/research.md` §4.
+pinned and SHA-256-verified in `tools/fetch-pdfium.sh`) · bundled SQLite
+(rusqlite) storage. Rationale and alternatives are in `docs/research.md` §4.
 
 ## Workflow
 
