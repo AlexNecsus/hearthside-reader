@@ -63,30 +63,44 @@ pub fn data_dir() -> Option<PathBuf> {
 /// machine, so it does not exist on any other install).
 static RESOURCE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
+/// Bundled path of the sample book offered on an empty shelf.
+const SAMPLE_BOOK: &str = "assets/dev-book.pdf";
+
 /// Record where the app's bundled resources live. `None` means the path API
-/// had no answer; [`sample_book_path`] then falls back to the source tree.
+/// had no answer; debug builds then fall back to the source tree, release
+/// builds do not.
 pub fn set_resource_dir(dir: Option<PathBuf>) {
     // Called once at startup; a second call (tests) must not disturb it.
     let _ = RESOURCE_DIR.set(dir);
 }
 
-/// Path to the sample book offered on an empty shelf. Prefer the bundled
-/// resource so it works on every machine; fall back to the source asset so
-/// `cargo test` and `tauri dev` work without a bundle step.
+/// Path to the sample book offered on an empty shelf.
+///
+/// Release builds only ever use the bundled resource. The compiled-in source
+/// path points at the build machine, so falling back to it there would hide
+/// a missing or mis-mapped resource on every install except the machine that
+/// built the bundle. Debug builds (`cargo test`, `tauri dev`) fall back to the
+/// source asset so they work without a bundle step.
 fn sample_book_path() -> Result<PathBuf, String> {
     let bundled = RESOURCE_DIR
         .get()
         .and_then(|dir| dir.as_ref())
-        .map(|dir| dir.join("assets/dev-book.pdf"))
+        .map(|dir| dir.join(SAMPLE_BOOK))
         .filter(|path| path.exists());
     if let Some(path) = bundled {
         return Ok(path);
     }
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dev-book.pdf");
-    if source.exists() {
-        return Ok(source);
+    #[cfg(debug_assertions)]
+    {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SAMPLE_BOOK);
+        if source.exists() {
+            return Ok(source);
+        }
     }
-    Err("sample book not found — reinstall or rebuild the app".into())
+    // File name only: the resource directory is machine-specific and the
+    // user cannot act on a path they cannot see.
+    Err("sample book dev-book.pdf not found in the app resources — reinstall or rebuild the app"
+        .into())
 }
 
 /// Process-wide serialization for all PDFium access. PDFium is not
