@@ -13,7 +13,7 @@
 
 use serde::Serialize;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::EngineState;
@@ -143,6 +143,28 @@ fn share_target(path: PathBuf) -> Result<(PathBuf, String), String> {
             )
         })?;
     Ok((path, file_name))
+}
+
+/// Error text that may reach the page: the operation, the file's display name
+/// (when a file is involved) and the numeric HRESULT only.
+///
+/// A `windows::core::Error`'s message can include a WinRT restricted-error
+/// description, which may spell out the full path. The complete error is
+/// therefore written to stderr and never returned to a command caller, a
+/// `share-error` event or a dry-run report.
+#[cfg(windows)]
+fn page_error(op: &str, file: Option<&Path>, error: &windows::core::Error) -> String {
+    let code = error.code();
+    match file {
+        Some(path) => {
+            eprintln!("cannot {op} {}: {error}", path.display());
+            format!("cannot {op} {}: {code}", crate::auth::file_label(path))
+        }
+        None => {
+            eprintln!("cannot {op}: {error}");
+            format!("cannot {op}: {code}")
+        }
+    }
 }
 
 /// At most one share may prepare and show at a time. The `DataRequested`
@@ -347,7 +369,7 @@ mod imp {
     use windows::Win32::UI::Shell::IDataTransferManagerInterop;
     use windows_collections::IIterable;
 
-    use super::{plan_context_menu, MenuNode, MenuPlan, ShareInfo};
+    use super::{page_error, plan_context_menu, MenuNode, MenuPlan, ShareInfo};
     use crate::engine::EngineState;
 
     /// Description shown under the title in the Share sheet.
@@ -392,15 +414,9 @@ mod imp {
         let agile = unsafe {
             RoGetAgileReference(AGILEREFERENCE_DEFAULT, &IStorageItem::IID, &item)
         }
-        .map_err(|error| {
-            // The webview gets the file name only; the full path stays on
-            // stderr like every other error that can reach the page.
-            eprintln!("cannot pin {} for sharing: {error}", path.display());
-            format!(
-                "cannot pin {} for sharing: {error}",
-                crate::auth::file_label(path)
-            )
-        })?;
+        // The webview gets the file name only; the full error (message and
+        // path) stays on stderr like every other error that can reach it.
+        .map_err(|error| page_error("pin", Some(path), &error))?;
         Ok(Prepared::Live(SharePayload {
             info,
             item: AgileItem(agile),
@@ -413,24 +429,24 @@ mod imp {
         let file = storage_file(path)?;
         let item = as_storage_item(&file, path)?;
         let package = DataPackage::new()
-            .map_err(|error| format!("cannot build the share package: {error}"))?;
+            .map_err(|error| page_error("build the share package", None, &error))?;
         populate_package(&package, &item, file_name)?;
 
         let view = package
             .GetView()
-            .map_err(|error| format!("cannot read the share package: {error}"))?;
+            .map_err(|error| page_error("read the share package", None, &error))?;
         let title = view
             .Properties()
             .and_then(|properties| properties.Title())
             .map(|title| title.to_string_lossy())
-            .map_err(|error| format!("share package has no title: {error}"))?;
+            .map_err(|error| page_error("read the share title", None, &error))?;
         let items = view
             .GetStorageItemsAsync()
             .and_then(|operation| operation.join())
-            .map_err(|error| format!("cannot read the shared items: {error}"))?;
+            .map_err(|error| page_error("read the shared items", None, &error))?;
         let item_count = items
             .Size()
-            .map_err(|error| format!("cannot count the shared items: {error}"))?;
+            .map_err(|error| page_error("count the shared items", None, &error))?;
         if item_count != 1 {
             return Err(format!(
                 "the share package holds {item_count} items, expected exactly one"
@@ -440,13 +456,13 @@ mod imp {
         // intended values would hide a package Windows could not use.
         let first = items
             .GetAt(0)
-            .map_err(|error| format!("cannot read the shared item: {error}"))?;
+            .map_err(|error| page_error("read the shared item", None, &error))?;
         let shared_name = first
             .Name()
-            .map_err(|error| format!("cannot read the shared file name: {error}"))?;
+            .map_err(|error| page_error("read the shared file name", None, &error))?;
         let shared_path = first
             .Path()
-            .map_err(|error| format!("cannot read the shared file path: {error}"))?;
+            .map_err(|error| page_error("read the shared file path", None, &error))?;
 
         Ok(Prepared::DryRun(ShareInfo {
             file_name: shared_name.to_string_lossy(),
@@ -462,20 +478,22 @@ mod imp {
     /// `StorageFile::GetFileFromPathAsync(..).join()` — must run off the UI
     /// thread (it is a blocking wait on a WinRT async operation).
     fn storage_file(path: &Path) -> Result<StorageFile, String> {
-        let path_string = path.as_os_str().to_string_lossy();
-        StorageFile::GetFileFromPathAsync(&HSTRING::from(path_string.as_ref()))
+        StorageFile::GetFileFromPathAsync(&path_hstring(path))
             .and_then(|operation| operation.join())
-            .map_err(|error| {
-                eprintln!("cannot share {}: {error}", path.display());
-                format!("cannot share {}: {error}", crate::auth::file_label(path))
-            })
+            .map_err(|error| page_error("share", Some(path), &error))
+    }
+
+    /// The exact UTF-16 path, code unit for code unit. `to_string_lossy`
+    /// would turn an unpaired surrogate into U+FFFD and could make Windows
+    /// resolve a different file than the one that was opened.
+    pub(super) fn path_hstring(path: &Path) -> HSTRING {
+        use std::os::windows::ffi::OsStrExt;
+        HSTRING::from_wide(&path.as_os_str().encode_wide().collect::<Vec<u16>>())
     }
 
     fn as_storage_item(file: &StorageFile, path: &Path) -> Result<IStorageItem, String> {
-        file.cast::<IStorageItem>().map_err(|error| {
-            eprintln!("cannot share {}: {error}", path.display());
-            format!("cannot share {}: {error}", crate::auth::file_label(path))
-        })
+        file.cast::<IStorageItem>()
+            .map_err(|error| page_error("share", Some(path), &error))
     }
 
     /// Fill a data package exactly the way the live sheet expects: a title,
@@ -488,17 +506,17 @@ mod imp {
     ) -> Result<(), String> {
         let properties = package
             .Properties()
-            .map_err(|error| format!("cannot set the share title: {error}"))?;
+            .map_err(|error| page_error("set the share title", None, &error))?;
         properties
             .SetTitle(&HSTRING::from(title))
-            .map_err(|error| format!("cannot set the share title: {error}"))?;
+            .map_err(|error| page_error("set the share title", None, &error))?;
         properties
             .SetDescription(&HSTRING::from(SHARE_DESCRIPTION))
-            .map_err(|error| format!("cannot set the share description: {error}"))?;
+            .map_err(|error| page_error("set the share description", None, &error))?;
         let items: IIterable<IStorageItem> = vec![Some(item.clone())].into();
         package
             .SetStorageItems(&items, true)
-            .map_err(|error| format!("cannot add the document to the share package: {error}"))
+            .map_err(|error| page_error("add the document to the share package", None, &error))
     }
 
     // --- Main-thread side ---
@@ -544,19 +562,19 @@ mod imp {
             .map_err(|error| format!("cannot get the window handle: {error}"))?;
 
         let interop = factory::<DataTransferManager, IDataTransferManagerInterop>()
-            .map_err(|error| format!("Windows sharing is unavailable: {error}"))?;
+            .map_err(|error| page_error("use Windows sharing", None, &error))?;
         // SAFETY: GetForWindow must run on the window's UI thread; this
         // function only runs inside run_on_main_thread, and the window is
         // alive for the call.
         let manager: DataTransferManager = unsafe { interop.GetForWindow(hwnd) }
-            .map_err(|error| format!("cannot get the share manager: {error}"))?;
+            .map_err(|error| page_error("get the share manager", None, &error))?;
 
         session_for(hwnd, &manager, app, &payload)?;
 
         // SAFETY: ShowShareUIForWindow must be called on the window's UI
         // thread, which run_on_main_thread guarantees.
         unsafe { interop.ShowShareUIForWindow(hwnd) }
-            .map_err(|error| format!("cannot open the Windows share sheet: {error}"))?;
+            .map_err(|error| page_error("open the Windows share sheet", None, &error))?;
         Ok(payload.info)
     }
 
@@ -580,7 +598,7 @@ mod imp {
                     .manager
                     .RemoveDataRequested(previous.token)
                     .map_err(|error| {
-                        format!("cannot replace the previous share handler: {error}")
+                        page_error("replace the previous share handler", None, &error)
                     })?;
             }
             sessions.remove(&key);
@@ -600,7 +618,7 @@ mod imp {
             );
             let token = manager
                 .DataRequested(&handler)
-                .map_err(|error| format!("cannot register the share handler: {error}"))?;
+                .map_err(|error| page_error("register the share handler", None, &error))?;
             sessions.insert(
                 key,
                 Session {
@@ -644,14 +662,14 @@ mod imp {
     ) -> Result<(), String> {
         let request = args
             .Request()
-            .map_err(|error| format!("the share request is unavailable: {error}"))?;
+            .map_err(|error| page_error("get the share request", None, &error))?;
         let data = request
             .Data()
-            .map_err(|error| format!("the share package is unavailable: {error}"))?;
+            .map_err(|error| page_error("get the share package", None, &error))?;
         // SAFETY: Resolve is the intended use of an agile reference; the
         // wrapped StorageFile object is kept alive by the reference itself.
         let item = unsafe { payload.item.0.Resolve::<IStorageItem>() }
-            .map_err(|error| format!("the shared file is no longer available: {error}"))?;
+            .map_err(|error| page_error("share the file", None, &error))?;
         populate_package(&data, &item, &payload.info.title)
     }
 
@@ -667,14 +685,14 @@ mod imp {
         // SAFETY: the controller is created with the webview and only used
         // here on the UI thread.
         let core = unsafe { webview.controller().CoreWebView2() }
-            .map_err(|error| format!("cannot access the WebView2 core: {error}"))?;
+            .map_err(|error| page_error("access the WebView2 core", None, &error))?;
         let core11 = core
             .cast::<ICoreWebView2_11>()
-            .map_err(|error| format!("this WebView2 runtime has no context-menu API: {error}"))?;
+            .map_err(|error| page_error("get the WebView2 context-menu API", None, &error))?;
         let environment = webview
             .environment()
             .cast::<ICoreWebView2Environment9>()
-            .map_err(|error| format!("this WebView2 runtime cannot create menu items: {error}"))?;
+            .map_err(|error| page_error("get the WebView2 menu-item support", None, &error))?;
 
         let app = app.clone();
         let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -688,7 +706,7 @@ mod imp {
         let mut token = 0i64;
         // SAFETY: add_ContextMenuRequested is called from the webview's UI thread.
         unsafe { core11.add_ContextMenuRequested(&handler, &mut token) }
-            .map_err(|error| format!("cannot listen for the context menu: {error}"))?;
+            .map_err(|error| page_error("listen for the context menu", None, &error))?;
         Ok(())
     }
 
@@ -700,7 +718,7 @@ mod imp {
         // SAFETY: all WebView2 objects here are only touched on the thread
         // that raised ContextMenuRequested (the UI thread).
         let menu = unsafe { args.MenuItems() }
-            .map_err(|error| format!("cannot read the context menu: {error}"))?;
+            .map_err(|error| page_error("read the context menu", None, &error))?;
         let items = read_menu_items(&menu)?;
 
         let doc_open = app
@@ -720,24 +738,25 @@ mod imp {
         // SAFETY: the collection belongs to the current context-menu event
         // and is only read on the UI thread.
         unsafe { items.Count(&mut count) }
-            .map_err(|error| format!("cannot read the context menu: {error}"))?;
+            .map_err(|error| page_error("read the context menu", None, &error))?;
         let mut nodes = Vec::with_capacity(count as usize);
         for index in 0..count {
+            let read_op = format!("read context-menu item {index}");
             let item = unsafe { items.GetValueAtIndex(index) }
-                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+                .map_err(|error| page_error(&read_op, None, &error))?;
             let mut raw = PWSTR::null();
             unsafe { item.Name(&mut raw) }
-                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+                .map_err(|error| page_error(&read_op, None, &error))?;
             let name = webview2_com::take_pwstr(raw);
 
             let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
             unsafe { item.Kind(&mut kind) }
-                .map_err(|error| format!("cannot read context-menu item {index}: {error}"))?;
+                .map_err(|error| page_error(&read_op, None, &error))?;
             let children = if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU {
                 // SAFETY: only a submenu owns a children collection; it is
                 // read on the UI thread like the menu itself.
                 let child_items = unsafe { item.Children() }
-                    .map_err(|error| format!("cannot read submenu {name}: {error}"))?;
+                    .map_err(|error| page_error(&format!("read submenu {name}"), None, &error))?;
                 read_menu_items(&child_items)?
             } else {
                 Vec::new()
@@ -758,21 +777,23 @@ mod imp {
         for (index, submenu_plan) in &plan.submenus {
             // SAFETY: original indices are still valid here — nothing in
             // this level has been removed yet.
+            let read_op = format!("read submenu at {index}");
             let item = unsafe { items.GetValueAtIndex(*index as u32) }
-                .map_err(|error| format!("cannot read submenu at {index}: {error}"))?;
+                .map_err(|error| page_error(&read_op, None, &error))?;
             let children = unsafe { item.Children() }
-                .map_err(|error| format!("cannot read submenu at {index}: {error}"))?;
+                .map_err(|error| page_error(&read_op, None, &error))?;
             apply_menu_plan(&children, submenu_plan, environment, app)?;
         }
         // Descending order keeps the earlier indices valid.
         for &index in plan.remove.iter().rev() {
+            let remove_op = format!("remove context-menu item {index}");
             unsafe { items.RemoveValueAtIndex(index as u32) }
-                .map_err(|error| format!("cannot remove context-menu item {index}: {error}"))?;
+                .map_err(|error| page_error(&remove_op, None, &error))?;
         }
         if let Some(index) = plan.insert_at {
             let item = create_share_item(environment, app.clone())?;
             unsafe { items.InsertValueAtIndex(index as u32, &item) }
-                .map_err(|error| format!("cannot insert the Share menu item: {error}"))?;
+                .map_err(|error| page_error("insert the Share menu item", None, &error))?;
         }
         Ok(())
     }
@@ -791,7 +812,7 @@ mod imp {
                 COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
             )
         }
-        .map_err(|error| format!("cannot create the Share menu item: {error}"))?;
+        .map_err(|error| page_error("create the Share menu item", None, &error))?;
 
         let handler = CustomItemSelectedEventHandler::create(Box::new(move |_sender, _args| {
             let app = app.clone();
@@ -813,7 +834,7 @@ mod imp {
         let mut token = 0i64;
         // SAFETY: the handler is registered on the item from the UI thread.
         unsafe { item.add_CustomItemSelected(&handler, &mut token) }
-            .map_err(|error| format!("cannot wire the Share menu item: {error}"))?;
+            .map_err(|error| page_error("wire the Share menu item", None, &error))?;
         Ok(item)
     }
 }
@@ -1123,24 +1144,135 @@ mod tests {
         assert_eq!(json["dryRun"], true);
     }
 
+    /// The page must never receive a WinRT error message: those can carry a
+    /// restricted-error description with the full path.
+    #[cfg(windows)]
+    #[test]
+    fn page_error_carries_only_the_operation_file_name_and_hresult() {
+        use windows::core::{Error, HRESULT};
+
+        let error = Error::new(
+            HRESULT(0x80070002u32 as i32),
+            r"the file C:\Private\book.pdf could not be found",
+        );
+        let message = page_error(
+            "share",
+            Some(std::path::Path::new(r"C:\Private\book.pdf")),
+            &error,
+        );
+        assert!(
+            message.contains("0x80070002"),
+            "the numeric HRESULT must be reported: {message}"
+        );
+        assert!(
+            message.contains("book.pdf"),
+            "the file name must be reported: {message}"
+        );
+        assert!(
+            !message.contains("Private"),
+            "the path must not reach the page: {message}"
+        );
+        assert!(
+            !message.contains("could not be found"),
+            "the Windows message must not reach the page: {message}"
+        );
+
+        let without_file = page_error("read the share package", None, &error);
+        assert_eq!(
+            without_file, "cannot read the share package: 0x80070002",
+            "a fileless operation still reports only the HRESULT"
+        );
+    }
+
+    /// The UTF-16 code units of an `HSTRING` (this `windows-strings` version
+    /// exposes only the pointer and the unit count).
+    #[cfg(windows)]
+    fn wide_units(value: &windows::core::HSTRING) -> Vec<u16> {
+        // SAFETY: `value` is alive for the call and `len` counts its UTF-16
+        // code units, so the slice stays inside the string's buffer.
+        unsafe { std::slice::from_raw_parts(value.as_ptr(), value.len()) }.to_vec()
+    }
+
+    /// `to_string_lossy` would turn an unpaired surrogate into U+FFFD and name
+    /// a different file; the exact UTF-16 code units must reach WinRT.
+    #[cfg(windows)]
+    #[test]
+    fn unpaired_surrogate_path_resolves_to_the_exact_file() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows::Storage::StorageFile;
+
+        fn wide_name(unit: u16) -> Vec<u16> {
+            let mut wide: Vec<u16> = "surrogate-".encode_utf16().collect();
+            wide.push(unit);
+            wide.extend(".pdf".encode_utf16());
+            wide
+        }
+
+        let tmp = TempDir::new("hearthside-share-surrogate");
+        let name = wide_name(0xD800); // lone high surrogate
+        let path = tmp.path().join(OsString::from_wide(&name));
+        // The lossy conversion would land on this sibling.
+        let replacement = tmp.path().join(OsString::from_wide(&wide_name(0xFFFD)));
+        assert!(path.to_str().is_none(), "the fixture must not be UTF-8");
+        assert_ne!(path, replacement);
+
+        // The conversion itself must always preserve the code units, even if
+        // this machine refuses to create or resolve such a file.
+        let expected_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let converted = imp::path_hstring(&path);
+        assert_eq!(
+            wide_units(&converted),
+            expected_path,
+            "the HSTRING must keep the exact UTF-16 code units"
+        );
+
+        let written = std::fs::write(&path, b"%PDF-1.4\n%%EOF\n")
+            .and_then(|_| std::fs::write(&replacement, b"%PDF-1.4\n%%EOF\n"));
+        if let Err(error) = written {
+            eprintln!("cannot create a lone-surrogate file on this machine: {error}");
+            return;
+        }
+
+        let file = match StorageFile::GetFileFromPathAsync(&imp::path_hstring(&path))
+            .and_then(|operation| operation.join())
+        {
+            Ok(file) => file,
+            Err(error) => {
+                eprintln!("WinRT cannot resolve a lone-surrogate path on this machine: {error}");
+                return;
+            }
+        };
+
+        let resolved_name = file.Name().expect("file name");
+        assert_eq!(
+            wide_units(&resolved_name),
+            name,
+            "the resolved file must keep the surrogate, not the U+FFFD sibling"
+        );
+        let resolved_path = file.Path().expect("file path");
+        assert_eq!(
+            wide_units(&resolved_path),
+            expected_path,
+            "the resolved path must round-trip to the same UTF-16 units"
+        );
+    }
+
     /// Headless proof that the package handed to Windows contains exactly the
     /// opened PDF: title set, one storage item, correct name and path.
     #[cfg(windows)]
     #[test]
     fn data_package_contains_the_document() {
         use windows::ApplicationModel::DataTransfer::DataPackage;
-        use windows::core::{Interface, HSTRING};
+        use windows::core::Interface;
         use windows::Storage::{IStorageItem, StorageFile};
 
         let tmp = TempDir::new("hearthside-share-package");
         let path = tmp.path().join("share me.pdf");
         std::fs::write(&path, b"%PDF-1.4\n%%EOF\n").expect("write temp pdf");
 
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(
-            path.as_os_str().to_string_lossy().as_ref(),
-        ))
-        .and_then(|operation| operation.join())
-        .expect("resolve StorageFile");
+        let file = StorageFile::GetFileFromPathAsync(&imp::path_hstring(&path))
+            .and_then(|operation| operation.join())
+            .expect("resolve StorageFile");
         let item: IStorageItem = file.cast().expect("StorageFile is a storage item");
 
         let package = DataPackage::new().expect("data package");
