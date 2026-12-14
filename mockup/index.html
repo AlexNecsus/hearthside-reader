@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   HEARTHSIDE READER — interactive design mockup v4 (throwaway, not production code)
-  Companion to docs/research.md. Open in any browser (needs internet: fonts + StPageFlip CDN).
+  Companion to docs/research.md. Open in any browser (needs internet for the
+  pixel font only; the flip engine is vendored in vendor/page-flip.js).
   v4: page turning powered by StPageFlip (MIT) — realistic corner-drag physics.
 -->
 <html lang="en" data-theme="dark" data-motion="full">
@@ -381,8 +382,8 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
       <div id="ribbon"><div class="cloth"></div><div class="stitch"></div></div>
       <div id="cdn-error"><div>
         <p class="px" style="margin-bottom:14px">FLIP ENGINE FAILED TO LOAD</p>
-        StPageFlip loads from a CDN in this mockup — check your internet<br>
-        connection and reload. (The production app bundles everything locally.)
+        The flip engine is vendored with this mockup (vendor/page-flip.js);<br>
+        check that the file is present next to index.html and reload.
       </div></div>
     </div>
   </div>
