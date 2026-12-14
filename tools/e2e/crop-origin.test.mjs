@@ -12,7 +12,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  removeDataDir,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -164,13 +171,22 @@ function assertHighlightOnText(highlight, span, label) {
 }
 
 test('text and highlights follow an offset CropBox through every rotation', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
-
-  const pdfPath = writePdf(path.join(app.dataDir, 'crop-origin.pdf'), PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'crop-origin.pdf');
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  // The PDF must exist before launch: the command line is the suite's
+  // stand-in for the native picker.
+  const pdfPath = writePdf(path.join(dataDir, 'crop-origin.pdf'), PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
+  await waitForReader(app, 'crop-origin.pdf');
 
   for (let index = 0; index < PAGES.length; index++) {
     const label = ['CROP R0', 'CROP R90', 'CROP R270'][index];

@@ -8,7 +8,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  removeDataDir,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -248,14 +255,23 @@ async function assertSlotCentred(app, label) {
 }
 
 test('slides between different page sizes centre the page and hide the slot', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  // The PDF must exist before launch: the command line is the suite's
+  // stand-in for the native picker.
+  const pdfPath = writePdf(path.join(dataDir, 'slide-sizes.pdf'), PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
 
-  const pdfPath = writePdf(path.join(app.dataDir, 'slide-sizes.pdf'), PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'slide-sizes.pdf');
-
+  await waitForReader(app, 'slide-sizes.pdf');
   await waitSettled(app, 1);
   assertCentred(await app.evaluate(LAYOUT), PAGES[0], 'page 1');
 
@@ -316,14 +332,21 @@ test('slides between different page sizes centre the page and hide the slot', { 
 });
 
 test('zoom and resize during a slide settle to a consistent page', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  const pdfPath = writePdf(path.join(dataDir, 'slide-zoom.pdf'), PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
 
-  const pdfPath = writePdf(path.join(app.dataDir, 'slide-zoom.pdf'), PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'slide-zoom.pdf');
-
+  await waitForReader(app, 'slide-zoom.pdf');
   await waitSettled(app, 1);
 
   // Start a slide, then zoom in while it is still animating (420 ms). The
@@ -414,16 +437,24 @@ test('zoom and resize during a slide settle to a consistent page', { skip }, asy
 });
 
 test('abort recovery does not corrupt the next gesture or turn', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
-
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
   // Uniform pages: these races are not caused by mixed sizes, so a plain
-  // document must catch them too.
-  const pdfPath = writePdf(path.join(app.dataDir, 'slide-abort.pdf'), UNIFORM_PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'slide-abort.pdf');
+  // document must catch them too. The PDF is on the command line because the
+  // app cannot be told a path after launch.
+  const pdfPath = writePdf(path.join(dataDir, 'slide-abort.pdf'), UNIFORM_PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
 
+  await waitForReader(app, 'slide-abort.pdf');
   await waitSettledLabel(app, 'Uniform page 1');
   await click(app, 'next');
   await waitSettledLabel(app, 'Uniform page 2');
@@ -500,13 +531,21 @@ test('abort recovery does not corrupt the next gesture or turn', { skip }, async
 });
 
 test('a settle during a pending decode applies no stale layout', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  const pdfPath = writePdf(path.join(dataDir, 'slide-settle-decode.pdf'), PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
 
-  const pdfPath = writePdf(path.join(app.dataDir, 'slide-settle-decode.pdf'), PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'slide-settle-decode.pdf');
+  await waitForReader(app, 'slide-settle-decode.pdf');
   await waitSettled(app, 1);
 
   // Hold the next image decode until released, and count text-layer builds.

@@ -7,7 +7,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  removeDataDir,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -153,13 +160,22 @@ async function checkSinglePage(app, index, waitExpression) {
 }
 
 test('mixed-size pages keep frame, bitmap and text layer per page', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
-
-  const pdfPath = writePdf(path.join(app.dataDir, 'mixed-sizes.pdf'), PAGES);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'mixed-sizes.pdf');
+  const dataDir = tempDataDir();
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
+  // The PDF must exist before launch: the command line is the suite's
+  // stand-in for the native picker.
+  const pdfPath = writePdf(path.join(dataDir, 'mixed-sizes.pdf'), PAGES);
+  app = await launchApp({ dataDir, args: [pdfPath] });
+  await waitForReader(app, 'mixed-sizes.pdf');
 
   // Fit-page mode: each page fills its own frame at its own aspect, and the
   // text layer sits exactly on the bitmap.
