@@ -40,7 +40,13 @@ pub fn dry_run(var: Option<OsString>) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ShareInfo {
     pub file_name: String,
-    pub path: String,
+    /// The shared file's full path — only in dry-run mode, where the e2e
+    /// suite uses it to prove the package holds exactly the expected PDF.
+    /// A live share reports `None`: the page already has a display name, and
+    /// MR-2's rule is that the webview never learns where a file lives. The
+    /// key is omitted entirely rather than sent as `null`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub title: String,
     pub item_count: u32,
     pub dry_run: bool,
@@ -117,13 +123,25 @@ fn plan_menu_level(items: &[MenuNode], insert_custom: bool) -> MenuPlan {
 fn share_target(path: PathBuf) -> Result<(PathBuf, String), String> {
     if !path.is_file() {
         // The file may have been moved/deleted since it was opened or listed
-        // on the shelf; say so instead of handing Windows a dead path.
-        return Err(format!("file not found: {}", path.display()));
+        // on the shelf; say so instead of handing Windows a dead path. The
+        // webview gets the name only — stderr keeps the full detail — the
+        // same rule `open_absolute` follows.
+        eprintln!("file not found: {}", path.display());
+        return Err(format!(
+            "file not found: {}",
+            crate::auth::file_label(&path)
+        ));
     }
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("cannot share {}: it has no file name", path.display()))?;
+        .ok_or_else(|| {
+            eprintln!("cannot share {}: it has no file name", path.display());
+            format!(
+                "cannot share {}: it has no file name",
+                crate::auth::file_label(&path)
+            )
+        })?;
     Ok((path, file_name))
 }
 
@@ -219,10 +237,11 @@ fn resolve_share_path(state: &EngineState, id: &str) -> Result<PathBuf, String> 
 #[cfg(windows)]
 fn share_path_inner(app: &tauri::AppHandle, path: PathBuf) -> Result<ShareInfo, String> {
     let (path, file_name) = share_target(path)?;
-    let path_display = path.to_string_lossy().into_owned();
     let info = ShareInfo {
         file_name: file_name.clone(),
-        path: path_display,
+        // A live share never tells the page where the file lives; the
+        // dry-run report below fills this in from the package itself.
+        path: None,
         title: file_name.clone(),
         item_count: 1,
         dry_run: dry_run(std::env::var_os(DRY_RUN_ENV)),
@@ -373,7 +392,15 @@ mod imp {
         let agile = unsafe {
             RoGetAgileReference(AGILEREFERENCE_DEFAULT, &IStorageItem::IID, &item)
         }
-        .map_err(|error| format!("cannot pin {} for sharing: {error}", path.display()))?;
+        .map_err(|error| {
+            // The webview gets the file name only; the full path stays on
+            // stderr like every other error that can reach the page.
+            eprintln!("cannot pin {} for sharing: {error}", path.display());
+            format!(
+                "cannot pin {} for sharing: {error}",
+                crate::auth::file_label(path)
+            )
+        })?;
         Ok(Prepared::Live(SharePayload {
             info,
             item: AgileItem(agile),
@@ -423,7 +450,9 @@ mod imp {
 
         Ok(Prepared::DryRun(ShareInfo {
             file_name: shared_name.to_string_lossy(),
-            path: shared_path.to_string_lossy(),
+            // The report carries the path only in dry-run mode, where the
+            // e2e suite checks the package holds the expected file.
+            path: Some(shared_path.to_string_lossy()),
             title,
             item_count,
             dry_run: true,
@@ -436,12 +465,17 @@ mod imp {
         let path_string = path.as_os_str().to_string_lossy();
         StorageFile::GetFileFromPathAsync(&HSTRING::from(path_string.as_ref()))
             .and_then(|operation| operation.join())
-            .map_err(|error| format!("cannot share {}: {error}", path.display()))
+            .map_err(|error| {
+                eprintln!("cannot share {}: {error}", path.display());
+                format!("cannot share {}: {error}", crate::auth::file_label(path))
+            })
     }
 
     fn as_storage_item(file: &StorageFile, path: &Path) -> Result<IStorageItem, String> {
-        file.cast::<IStorageItem>()
-            .map_err(|error| format!("cannot share {}: {error}", path.display()))
+        file.cast::<IStorageItem>().map_err(|error| {
+            eprintln!("cannot share {}: {error}", path.display());
+            format!("cannot share {}: {error}", crate::auth::file_label(path))
+        })
     }
 
     /// Fill a data package exactly the way the live sheet expects: a title,
@@ -1044,6 +1078,49 @@ mod tests {
             !err.contains("books"),
             "the refusal must not name the row's directory: {err}"
         );
+    }
+
+    #[test]
+    fn share_target_missing_file_names_only_the_file() {
+        let tmp = TempDir::new("hearthside-share-target-missing");
+        let dir = tmp.path();
+        let dir_name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let err = share_target(dir.join("missing-book.pdf")).unwrap_err();
+        assert!(
+            err.contains("missing-book.pdf"),
+            "the error must name the missing file: {err}"
+        );
+        assert!(
+            !err.contains(&dir_name),
+            "the error must not name the temp directory: {err}"
+        );
+    }
+
+    #[test]
+    fn live_share_serializes_without_a_path_and_a_dry_run_with_one() {
+        let live = ShareInfo {
+            file_name: "book.pdf".to_string(),
+            path: None,
+            title: "book.pdf".to_string(),
+            item_count: 1,
+            dry_run: false,
+        };
+        let json = serde_json::to_value(&live).expect("serialize live share");
+        assert!(
+            json.get("path").is_none(),
+            "a live share must not send the path: {json}"
+        );
+        assert_eq!(json["fileName"], "book.pdf");
+        assert_eq!(json["dryRun"], false);
+
+        let dry = ShareInfo {
+            path: Some(r"C:\books\book.pdf".to_string()),
+            dry_run: true,
+            ..live
+        };
+        let json = serde_json::to_value(&dry).expect("serialize dry run");
+        assert_eq!(json["path"], r"C:\books\book.pdf");
+        assert_eq!(json["dryRun"], true);
     }
 
     /// Headless proof that the package handed to Windows contains exactly the
