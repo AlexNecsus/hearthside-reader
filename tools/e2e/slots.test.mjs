@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { launchApp, openFromShelf, skipReason } from './harness.mjs';
+import { launchApp, removeDataDir, skipReason, waitForReader } from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -150,24 +150,33 @@ test('a normal launch claims slot 1 and does not show the cap notice', { skip },
 
 test('unusable slots path: window runs normally without a slot', { skip }, async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearthside-e2e-slots-unusable-'));
+  // Registered before any fixture exists: close the app first, then remove
+  // the directory even if a fixture write or the launch failed.
+  let app = null;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await removeDataDir(dataDir).catch(() => {});
+    }
+  });
   // A regular file where the slots directory belongs makes the claim fail
   // with an I/O error. That is not the cap: the window must still run.
   fs.mkdirSync(path.join(dataDir, 'webview'), { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'webview', 'slots'), 'not a directory');
+  // The PDF must exist before launch: it is opened from the command line, the
+  // suite's stand-in for the native picker.
+  const pdfPath = writePdf(path.join(dataDir, 'slotless.pdf'), [
+    { lines: ['Slotless page one'] },
+  ]);
 
-  const app = await launchApp({ dataDir });
-  t.after(() => app.close());
+  app = await launchApp({ dataDir, args: [pdfPath] });
 
   assert.equal(await app.evaluate(`document.documentElement.dataset.windowSlot`), 'unavailable');
   assert.equal(await app.evaluate(`document.getElementById('cap-notice').hidden`), true);
   assert.equal(await app.evaluate(`document.getElementById('win-chip').hidden`), true);
 
-  // The reading path must not depend on the claim: open a PDF from the shelf.
-  const pdfPath = writePdf(path.join(app.dataDir, 'slotless.pdf'), [
-    { lines: ['Slotless page one'] },
-  ]);
-  await app.invoke('open_document', { path: pdfPath, password: null });
-  await app.reload();
-  await openFromShelf(app, 'slotless.pdf');
+  // The reading path must not depend on the claim: open a PDF anyway.
+  await waitForReader(app, 'slotless.pdf');
   await app.waitFor(`document.getElementById('page-img')?.naturalWidth > 0`, 20_000);
 });
