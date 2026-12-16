@@ -1485,6 +1485,13 @@ async function boot() {
   );
   const lampOn = await invoke('get_setting', { key: 'lamp' }).catch(() => null);
   applyLamp(lampOn !== '0'); // lamp defaults to on (mockup parity)
+  // One line about data an older build left behind (migration fallback).
+  const migrationNotice = await invoke('migration_notice').catch(() => null);
+  if (migrationNotice) {
+    const el = document.getElementById('migration-notice');
+    el.textContent = migrationNotice;
+    el.hidden = false;
+  }
   showShelf();
   // A document named on the command line / "Open with…" was tokenized at
   // startup; take it once. After a reload the shelf is the landing page.

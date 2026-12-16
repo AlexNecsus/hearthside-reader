@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod crash;
+pub mod migrate;
 pub mod store;
 pub mod text;
 
@@ -42,11 +43,18 @@ pub fn data_dir_override(var: Option<OsString>) -> Option<PathBuf> {
     Some(PathBuf::from(value))
 }
 
-/// Directory holding `library.db` and `crash.log`: the override when set,
-/// otherwise `%APPDATA%/hearthside`.
+/// Current (new) directory for `crash.log` and `migration.log`: the
+/// override when set, otherwise `%LOCALAPPDATA%/hearthside`.
+///
+/// Local (not roaming) app data because a roaming profile syncs `%APPDATA%`
+/// to the server, and the library contains machine-specific document paths
+/// and text taken from the documents themselves. [`migrate`] moves an old
+/// roaming library here once. The store is opened by
+/// [`migrate::open_session_store`], which keeps a fallback session on the
+/// legacy library; panic logs still go to the current location.
 pub fn data_dir() -> Option<PathBuf> {
     data_dir_override(std::env::var_os(DATA_DIR_ENV))
-        .or_else(|| dirs::data_dir().map(|d| d.join("hearthside")))
+        .or_else(|| dirs::data_local_dir().map(|d| d.join("hearthside")))
 }
 
 /// Process-wide serialization for all PDFium access. PDFium is not
@@ -220,10 +228,8 @@ pub struct EngineState {
 }
 
 impl EngineState {
-    pub fn new() -> Result<Self, String> {
-        Ok(Self::with_store(Store::open()?))
-    }
-
+    /// `store` is the one opened by [`migrate::open_session_store`] at the
+    /// location that session may use; the engine must not pick one itself.
     pub fn with_store(store: Store) -> Self {
         EngineState {
             doc: Arc::new(Mutex::new(None)),
@@ -945,6 +951,19 @@ mod tests {
         assert!(
             !error.contains("C:"),
             "error leaks the drive-relative prefix: {error}"
+        );
+    }
+
+    #[test]
+    fn default_data_dir_is_under_local_app_data() {
+        // Skip when an override is active (e2e/portable run) or the platform
+        // has no local app-data dir to compare against.
+        if std::env::var_os(DATA_DIR_ENV).is_some() {
+            return;
+        }
+        assert_eq!(
+            data_dir(),
+            dirs::data_local_dir().map(|d| d.join("hearthside"))
         );
     }
 }

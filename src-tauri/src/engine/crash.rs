@@ -1,5 +1,5 @@
 //! Panic hook that appends a crash entry (payload, location, thread,
-//! backtrace) to `%APPDATA%/hearthside/crash.log` (or under
+//! backtrace) to `%LOCALAPPDATA%/hearthside/crash.log` (or under
 //! `HEARTHSIDE_DATA_DIR` when set). A GUI build has no console — without a
 //! file log, panics vanish silently.
 
