@@ -196,3 +196,9 @@ pinned and SHA-256-verified in `tools/fetch-pdfium.sh`) · bundled SQLite
 - New work happens on branches: `feature/...`, `fix/...`
 - Bugs are tracked as GitHub **issues** and closed by the PR that fixes them
 - Changes land via **pull requests**, even small ones
+
+## License
+
+Hearthside Reader is released under the [MIT License](LICENSE).
+Bundled third-party components (PDFium, StPageFlip, the Press Start 2P font
+and the Rust crates) keep their own licenses.
