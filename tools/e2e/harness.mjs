@@ -169,13 +169,14 @@ async function removeDirWithRetries(dir, attempts = 40, delayMs = 250) {
 }
 
 class App {
-  constructor({ dataDir, port, args = [], cwd }) {
+  constructor({ dataDir, port, args = [], cwd, env }) {
     this.dataDir = dataDir;
     this.port = port;
     this.args = args;
     // undefined = inherit the test runner's cwd. A fresh-process test passes
     // a different cwd so relative library rows cannot masquerade as the book.
     this.cwd = cwd;
+    this.env = env ?? {};
     this.child = null;
     this.cdp = null;
     this.entries = [];
@@ -194,8 +195,11 @@ class App {
     // restricted profile directory can't fail the launch for a silly reason.
     fs.mkdirSync(path.join(this.dataDir, 'webview'), { recursive: true });
 
+    // The test's own variables come first so the harness-owned data dir and
+    // debug port cannot be overridden by a typo in a test file.
     const env = {
       ...process.env,
+      ...this.env,
       HEARTHSIDE_DATA_DIR: this.dataDir,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         `--remote-debugging-port=${this.port} --remote-debugging-address=127.0.0.1`,
@@ -485,16 +489,18 @@ export function tempDataDir() {
  * document the way "Open with…" does. `cwd` is the child's working
  * directory (default: the test runner's), which decides how a relative
  * command-line argument is resolved at startup.
+ * `env` adds environment variables for this launch only (e.g.
+ * `HEARTHSIDE_SHARE_DRY_RUN: '1'`).
  * The caller owns cleanup: always call `app.close()` (e.g. from `t.after`).
  */
-export async function launchApp({ dataDir, args = [], cwd } = {}) {
+export async function launchApp({ dataDir, args = [], cwd, env } = {}) {
   const dir = dataDir
     ? path.resolve(dataDir)
     : fs.mkdtempSync(path.join(os.tmpdir(), 'hearthside-e2e-'));
   let app = null;
   try {
     const port = await freePort();
-    app = new App({ dataDir: dir, port, args, cwd });
+    app = new App({ dataDir: dir, port, args, cwd, env });
     await app.start();
     return app;
   } catch (error) {
@@ -552,4 +558,22 @@ export async function clickShelfBook(app, fileName) {
 export async function openFromShelf(app, fileName) {
   await clickShelfBook(app, fileName);
   await app.waitFor(`document.getElementById('stage').hidden === false`, 20_000);
+}
+
+/**
+ * Put one or more books on the shelf of an existing data directory. Each book
+ * is launched once with its PDF on the command line — the suite's stand-in
+ * for the native picker — then the app quits keeping library.db for the
+ * caller's next launch. Books are seeded in the given order, so the last one
+ * is the most recently opened. The caller owns the data dir from here on.
+ */
+export async function seedShelf(dataDir, pdfPaths) {
+  for (const pdfPath of pdfPaths) {
+    const app = await launchApp({ dataDir, args: [pdfPath] });
+    try {
+      await waitForReader(app, path.basename(pdfPath));
+    } finally {
+      await app.close({ keepDataDir: true });
+    }
+  }
 }

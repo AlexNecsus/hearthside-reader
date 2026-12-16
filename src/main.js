@@ -27,6 +27,7 @@ const themeToggle = document.getElementById('theme-toggle');
 const motionToggle = document.getElementById('motion-toggle');
 const bmToggle = document.getElementById('bm-toggle');
 const drawerToggle = document.getElementById('drawer-toggle');
+const shareBtn = document.getElementById('share-btn');
 const drawer = document.getElementById('drawer');
 const drawerList = document.getElementById('drawer-list');
 const drawerEmpty = document.getElementById('drawer-empty');
@@ -43,6 +44,10 @@ const pwCancel = document.getElementById('pw-cancel');
 const shelf = document.getElementById('shelf');
 const shelfGrid = document.getElementById('shelf-grid');
 const shelfEmpty = document.getElementById('shelf-empty');
+const shelfMenu = document.getElementById('shelf-menu');
+const shelfMenuOpen = document.getElementById('shelf-menu-open');
+const shelfMenuShare = document.getElementById('shelf-menu-share');
+const shelfMenuHint = document.getElementById('shelf-menu-hint');
 const logo = document.getElementById('logo');
 const sampleBookBtn = document.getElementById('sample-book');
 const toolbar = document.getElementById('toolbar');
@@ -75,6 +80,8 @@ let bookmarks = new Map(); // page -> { color, label, caption }
 let highlights = []; // [{ id, page, color, quads, text }]
 let pendingHighlightId = null; // highlight awaiting remove confirmation
 let motionMode = 'full'; // 'full' | 'reduced' | 'off'
+let shelfDocs = new Map(); // book button -> RecentDocInfo from renderShelf
+let shelfMenuDoc = null; // book the open shelf menu acts on
 
 const paperwrap = document.getElementById('paperwrap');
 const flipHost = document.getElementById('flipbook');
@@ -553,6 +560,7 @@ function showShelf() {
 }
 
 function showReader() {
+  closeShelfMenu();
   shelf.hidden = true;
   stage.hidden = false;
   toolbar.hidden = false;
@@ -609,6 +617,7 @@ function truncateSpine(name, heightPx) {
 
 async function renderShelf() {
   shelfGrid.innerHTML = '';
+  shelfDocs = new Map();
   let recents = [];
   try {
     recents = await invoke('list_recent_documents');
@@ -651,6 +660,7 @@ async function renderShelf() {
       book.appendChild(tab);
     }
     book.addEventListener('click', () => openRecent(d));
+    shelfDocs.set(book, d);
     shelfGrid.appendChild(book);
   }
   // Mockup's "+" tile — the shelf's own open affordance.
@@ -661,6 +671,80 @@ async function renderShelf() {
   add.addEventListener('click', () => openBtn.click());
   shelfGrid.appendChild(add);
 }
+
+// --- Shelf context menu ---
+// The shelf's actions are app-owned: WebView2's native menu can only offer
+// to share the page URL, and with nothing open it cannot share at all.
+// Right-clicking anywhere on the shelf swallows the native menu; a book
+// gets Open / Share PDF… for that book. The reader keeps the native menu
+// (rewritten in Rust) for the open document.
+
+function openShelfMenu(d, x, y) {
+  shelfMenuDoc = d;
+  const missing = d.exists === false;
+  shelfMenuOpen.disabled = missing;
+  shelfMenuShare.disabled = missing;
+  shelfMenuHint.hidden = !missing;
+  shelfMenu.hidden = false;
+  // Measure after unhiding, then clamp the menu inside the viewport.
+  const rect = shelfMenu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  shelfMenu.style.left = `${left}px`;
+  shelfMenu.style.top = `${top}px`;
+  if (!missing) shelfMenuOpen.focus();
+}
+
+function closeShelfMenu() {
+  if (shelfMenu.hidden) return;
+  shelfMenuDoc = null;
+  shelfMenu.hidden = true;
+}
+
+document.addEventListener('contextmenu', (e) => {
+  if (shelf.hidden) return; // reader: WebView2's native menu, rewritten in Rust
+  // Text fields (e.g. the password prompt over the shelf) keep the native
+  // menu for cut/copy/paste.
+  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]')) {
+    closeShelfMenu();
+    return;
+  }
+  e.preventDefault();
+  const book = e.target instanceof Element ? e.target.closest('.book') : null;
+  const d = book ? shelfDocs.get(book) : null;
+  if (!d) {
+    closeShelfMenu();
+    return;
+  }
+  let x = e.clientX;
+  let y = e.clientY;
+  if (!x && !y) {
+    // The Menu key / Shift+F10 carry no pointer position.
+    const rect = book.getBoundingClientRect();
+    x = rect.left + rect.width / 2;
+    y = rect.bottom;
+  }
+  openShelfMenu(d, x, y);
+});
+
+document.addEventListener('mousedown', (e) => {
+  if (!shelfMenu.hidden && !shelfMenu.contains(e.target)) closeShelfMenu();
+});
+// Capture catches the shelf's own scrolling as well as any nested scroller.
+document.addEventListener('scroll', closeShelfMenu, true);
+window.addEventListener('blur', closeShelfMenu);
+
+shelfMenuOpen.addEventListener('click', () => {
+  const d = shelfMenuDoc;
+  closeShelfMenu();
+  if (d) openRecent(d);
+});
+
+shelfMenuShare.addEventListener('click', () => {
+  const d = shelfMenuDoc;
+  closeShelfMenu();
+  if (d) shareRecent(d);
+});
 
 // --- Scene: rain (motion-aware) + lamp ---
 
@@ -826,6 +910,50 @@ listen('open-requested', (e) => {
   stage.classList.remove('drag-over');
   if (e.payload) openToken(e.payload.token);
   else statusEl.textContent = 'Drop a PDF file';
+});
+
+// --- Sharing ---
+
+// Both share entry points report the same text, so a dry run cannot silently
+// swallow a share started from the context menu.
+function shareStatus(info) {
+  return info.dryRun
+    ? `Would share ${info.fileName} (${info.itemCount} item${info.itemCount === 1 ? '' : 's'})`
+    : `Share sheet opened for ${info.fileName}`;
+}
+
+// Thin wrapper: the backend decides whether a document is open, builds the
+// Windows data package, and reports what it shared. Errors land on the same
+// status line as every other command failure.
+async function shareDocument() {
+  try {
+    statusEl.textContent = shareStatus(await invoke('share_document'));
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+}
+
+// Shelf share: the backend resolves the book's path from the library by id,
+// so this shares the right-clicked book without opening it and never trusts
+// a path supplied by the page.
+async function shareRecent(d) {
+  try {
+    statusEl.textContent = shareStatus(await invoke('share_recent', { id: d.id }));
+  } catch (err) {
+    statusEl.textContent = String(err);
+  }
+}
+
+shareBtn.addEventListener('click', shareDocument);
+
+// The WebView2 context-menu item shares on its own thread, so its outcome
+// arrives as an event rather than an invoke rejection.
+listen('share-dry-run', (event) => {
+  statusEl.textContent = shareStatus(event.payload);
+});
+
+listen('share-error', (event) => {
+  statusEl.textContent = String(event.payload);
 });
 
 // --- Navigation ---
@@ -1447,8 +1575,21 @@ document.addEventListener('pointerup', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  // The shelf menu works with no document open, so it closes before the
+  // reader-only shortcuts below.
+  if (e.key === 'Escape' && !shelfMenu.hidden) {
+    closeShelfMenu();
+    return;
+  }
   if (!doc || !pwModal.hidden) return;
   if (e.target instanceof HTMLInputElement) return; // typing in an input
+  // Ctrl+Shift+S shares the open PDF; plain Ctrl+S is left alone (WebView2
+  // may use it for "save page", and we have nothing to save).
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    shareDocument();
+    return;
+  }
   switch (e.key) {
     case 'ArrowLeft':
     case 'PageUp':

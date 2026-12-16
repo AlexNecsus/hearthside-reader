@@ -49,6 +49,14 @@ onto the window.
 - **Bookmarks:** ribbon button toggles the current page (animated drop,
   honors the motion setting); list button opens the drawer — jump, remove,
   cycle colors, double-click to edit a label.
+- **Share (Windows):** the share icon in the reader toolbar — or
+  Ctrl+Shift+S — shares the open PDF. On the shelf, right-click a book (or
+  focus it and press the Menu key / Shift+F10) and pick **Share PDF…** to
+  share that book without opening it. Either way the Windows Share sheet
+  receives the PDF itself as a file (Mail, Nearby sharing, OneDrive, …),
+  replacing WebView2's useless "share this page URL" menu entry. Sharing
+  fails with a status-line message when no document is open or the file has
+  moved; a shelf book whose file is gone has its menu actions disabled.
 - **Motion:** title-bar button cycles FULL / RED / OFF (defaults to the OS
   reduced-motion preference).
 - **Scanned pages** (no text layer) get a one-line notice; dismissal is
@@ -86,6 +94,12 @@ directory — `library.db`, `crash.log` and the WebView2 profile all live
 there, so the real library is untouched — and the harness kills the window
 process tree afterwards. Tests skip themselves on non-Windows hosts and when
 the release exe is missing; set `HEARTHSIDE_EXE` to test a build elsewhere.
+
+Set `HEARTHSIDE_SHARE_DRY_RUN=1` to make the Share path build the same
+Windows data package it would hand to the Share sheet, but return what would
+be shared (file name, path, title, item count) instead of opening the system
+sheet. The share e2e test uses this; it also works when running the app by
+hand.
 
 ## Running the mockup
 

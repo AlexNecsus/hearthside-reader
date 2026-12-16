@@ -177,6 +177,15 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   and text-layer alignment on every page in both fit modes and both book
   spreads over the real app; it failed on the pre-fix build (page 2 bitmap
   stuck at the first page's 0.77 aspect instead of 1.29).
+- **Share the PDF file (Windows)** (branch `fix/share-file`): WebView2's
+  built-in "Share" only shared `http://tauri.localhost`. Now the Windows
+  Share sheet (`IDataTransferManagerInterop`) gets the PDF itself as a
+  read-only StorageFile: reader toolbar icon / Ctrl+Shift+S / native
+  context menu "Share PDF…" (built-in share removed at any menu depth)
+  share the open book; the shelf has its own Open / Share PDF… menu that
+  shares the right-clicked book by library id (`share_recent`). One share
+  at a time; `HEARTHSIDE_SHARE_DRY_RUN=1` returns what would be shared
+  (used by e2e). Still needs a human look: the real Share sheet.
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh
@@ -357,6 +366,8 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
 - `src/` — app frontend: static HTML/CSS/JS, no bundler (`withGlobalTauri`)
 - `src-tauri/` — Tauri v2 app + Rust core (`src/engine/` PDFium wrapper +
   render cache + SQLite store + text extraction, `src/commands.rs` async IPC)
+- `src-tauri/src/share.rs` — Windows Share sheet + WebView2 context-menu
+  rewrite (Share PDF…)
 - `src-tauri/tests/` — headless gates: `render.rs` (pipeline, persistence,
   prefetch), `perf.rs` (300-page cold-open budget), `text.rs` (extraction,
   column grouping, rotation, CJK, scanned detection, password flow),

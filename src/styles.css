@@ -628,6 +628,41 @@ body {
   font-size: 12px;
 }
 
+/* App-owned book menu on the shelf (right-click / Menu key). */
+.shelf-menu {
+  position: fixed;
+  z-index: 32;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 2px 2px 0 var(--panel-edge);
+  display: flex;
+  flex-direction: column;
+}
+
+.shelf-menu-item {
+  min-width: 0;
+  height: auto;
+  padding: 7px 10px;
+  justify-content: flex-start;
+  clip-path: none;
+  font-size: 12px;
+}
+
+.shelf-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shelf-menu-hint {
+  margin-top: 4px;
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--panel-edge);
+  color: var(--ink-dim);
+  font-size: 11px;
+}
+
 /* ============ READER VIEW ============ */
 .stage {
   flex: 1;

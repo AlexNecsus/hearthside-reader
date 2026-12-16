@@ -1347,6 +1347,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "webview2-com",
+ "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
 ]
 
