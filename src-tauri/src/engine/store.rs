@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +177,21 @@ impl Store {
             },
         )
         .ok()
+    }
+
+    /// Stored path for a document id, for opening from the shelf: the shelf
+    /// names the user's own library entry, never a raw webview path.
+    pub fn document_path(&self, id: &str) -> Result<Option<String>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "store poisoned")?
+            .query_row(
+                "SELECT path FROM documents WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("lookup document: {e}"))
     }
 
     pub fn save_reading_state(&self, id: &str, state: &ReadingState) -> Result<(), String> {
@@ -389,8 +404,10 @@ impl Store {
 /// on huge files and stable across renames/moves.
 pub fn content_hash(path: &Path) -> Result<String, String> {
     const WINDOW: usize = 1024 * 1024;
-    let mut file =
-        File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut file = File::open(path).map_err(|e| {
+        eprintln!("cannot open {}: {e}", path.display());
+        format!("cannot open {}: {e}", crate::auth::file_label(path))
+    })?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let mut hasher = blake3::Hasher::new();
     hasher.update(&size.to_le_bytes());

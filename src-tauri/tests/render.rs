@@ -1,15 +1,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use hearthside_lib::engine::store::Store;
-use hearthside_lib::engine::{EngineState, ZoomMode};
+use hearthside_lib::engine::ZoomMode;
 
-/// Each test gets its own temp database so they can run in parallel.
-fn temp_engine(tag: &str) -> EngineState {
-    let path = std::env::temp_dir().join(format!("hearthside-test-{tag}-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    EngineState::with_store(Store::open_at(path).expect("temp store"))
-}
+mod common;
+use common::temp_engine;
 
 /// Headless gate for the render pipeline: load PDFium, open the dev book,
 /// render page 1, confirm we get a real PNG. Bytes are also written to

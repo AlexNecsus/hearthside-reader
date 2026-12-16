@@ -1,13 +1,7 @@
 use std::path::PathBuf;
 
-use hearthside_lib::engine::store::Store;
-use hearthside_lib::engine::EngineState;
-
-fn temp_engine(tag: &str) -> EngineState {
-    let path = std::env::temp_dir().join(format!("hearthside-test-{tag}-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    EngineState::with_store(Store::open_at(path).expect("temp store"))
-}
+mod common;
+use common::temp_engine;
 
 fn corpus_path() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

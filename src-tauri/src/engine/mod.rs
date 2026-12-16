@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::Cursor;
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -148,7 +148,12 @@ fn pdfium() -> Result<&'static Pdfium, String> {
             .map_err(|e| format!("failed to load PDFium: {e}"))
         })
         .as_ref()
-        .map_err(Clone::clone)
+        // The loader error can name the install directory; the page only gets
+        // a fixed message, the detail goes to stderr.
+        .map_err(|detail| {
+            eprintln!("{detail}");
+            "failed to load PDFium".to_string()
+        })
 }
 
 /// Locate the directory containing the platform PDFium library.
@@ -182,7 +187,6 @@ const MAX_PREFETCH_THREADS: usize = 2;
 pub struct DocInfo {
     /// Content hash identifying the document (stable across renames).
     pub id: String,
-    pub path: String,
     pub file_name: String,
     pub page_count: u16,
     pub page_width: f32,
@@ -194,7 +198,6 @@ pub struct DocInfo {
 #[serde(rename_all = "camelCase")]
 pub struct RecentDocInfo {
     pub id: String,
-    pub path: String,
     pub file_name: String,
     pub page_count: u16,
     pub last_page: u16,
@@ -230,19 +233,39 @@ impl EngineState {
         }
     }
 
-    /// Opens `path`, or the bundled development book when `None`. Replaces any
+    /// Opens `path`, or the bundled development book when `None`. `None` is
+    /// the only path-shaped input that does not need a user choice (see
+    /// [`crate::auth`]): it always resolves to the bundled sample asset, never
+    /// to a path supplied over IPC. `Some` exists for the bundled test suite;
+    /// production callers use [`EngineState::open_path`]. Replaces any
     /// currently open document and clears the render cache.
     ///
     /// Encrypted documents fail with the marker strings `password-required`
     /// (no password given) or `password-wrong` — the frontend turns those into
     /// an unlock prompt.
     pub fn open(&self, path: Option<String>, password: Option<String>) -> Result<DocInfo, String> {
-        let path = match path {
-            Some(p) => PathBuf::from(p),
-            None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dev-book.pdf"),
-        };
+        match path {
+            None => self.open_absolute(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dev-book.pdf"),
+                password,
+            ),
+            Some(p) => self.open_path(PathBuf::from(p), password),
+        }
+    }
+
+    /// Opens a path the user chose earlier (a token or a library row). Paths
+    /// travel as `PathBuf` so they never round-trip through `to_string_lossy`;
+    /// the path is made absolute before it is read or stored, because a
+    /// relative library row would later resolve against a different cwd.
+    pub fn open_path(&self, path: PathBuf, password: Option<String>) -> Result<DocInfo, String> {
+        self.open_absolute(absolute_for_open(&path)?, password)
+    }
+
+    fn open_absolute(&self, path: PathBuf, password: Option<String>) -> Result<DocInfo, String> {
         if !path.exists() {
-            return Err(format!("file not found: {}", path.display()));
+            // The webview gets the name only; stderr keeps the full detail.
+            eprintln!("file not found: {}", path.display());
+            return Err(format!("file not found: {}", crate::auth::file_label(&path)));
         }
 
         let id = store::content_hash(&path)?;
@@ -255,8 +278,10 @@ impl EngineState {
             let document = match &password {
                 None => pdfium()?.load_pdf_from_file(&path, None),
                 Some(pw) => {
-                    let bytes = std::fs::read(&path)
-                        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                    let bytes = std::fs::read(&path).map_err(|e| {
+                        eprintln!("cannot read {}: {e}", path.display());
+                        format!("cannot read {}: {e}", crate::auth::file_label(&path))
+                    })?;
                     pdfium()?.load_pdf_from_byte_vec(bytes, Some(pw))
                 }
             }
@@ -268,7 +293,10 @@ impl EngineState {
                         "password-required".to_string()
                     }
                 }
-                _ => format!("failed to open {}: {e}", path.display()),
+                _ => {
+                    eprintln!("failed to open {}: {e}", path.display());
+                    format!("failed to open {}: {e}", crate::auth::file_label(&path))
+                }
             })?;
             let document = LockedDocument::new(document);
 
@@ -293,10 +321,9 @@ impl EngineState {
         // Every early return from here on must drop `document` while holding
         // PDFIUM_LOCK (FPDF_CloseDocument is FFI and PDFium is not
         // thread-safe) — hence the explicit drops instead of `?`.
-        if let Err(e) = self
-            .store
-            .upsert_document(&id, &path.to_string_lossy(), page_count)
-        {
+        // `path` is absolute here (open_absolute's contract), so the stored
+        // library row is independent of whichever cwd a later process has.
+        if let Err(e) = upsert_library_row(&self.store, &id, &path, page_count) {
             let _pdf = pdfium_lock();
             drop(document);
             return Err(e);
@@ -327,7 +354,6 @@ impl EngineState {
 
         Ok(DocInfo {
             id,
-            path: path.to_string_lossy().into_owned(),
             file_name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -551,8 +577,10 @@ impl EngineState {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default(),
-                    exists: path.exists(),
-                    path: d.path,
+                    // A relative legacy row cannot be opened (see
+                    // `recent_path`), so it is "missing", never resolved
+                    // against this process's cwd for a display check.
+                    exists: path.is_absolute() && path.exists(),
                     page_count: d.page_count,
                     last_page: d.last_page,
                     bookmark_count: d.bookmark_count,
@@ -560,6 +588,26 @@ impl EngineState {
                 }
             })
             .collect())
+    }
+
+    /// Path of a shelf entry, for `open_recent`. The id only names a row in
+    /// the user's own library, so the path never comes from the webview.
+    /// Rows written by round-1 code may be relative — resolve those against
+    /// this process's cwd and a same-named file there would open instead of
+    /// the user's book, so refuse them.
+    pub fn recent_path(&self, id: &str) -> Result<PathBuf, String> {
+        let stored = self
+            .store
+            .document_path(id)?
+            .ok_or_else(|| "unknown document".to_string())?;
+        let path = PathBuf::from(&stored);
+        if !path.is_absolute() {
+            // Name only: the stored string may carry directories, and the
+            // webview must not learn them (the row is simply missing).
+            eprintln!("refusing relative library row: {stored}");
+            return Err(format!("file not found: {}", crate::auth::file_label(&path)));
+        }
+        Ok(path)
     }
 
     pub fn close(&self) {
@@ -596,6 +644,44 @@ impl Drop for EngineState {
         let _pdf = pdfium_lock();
         *guard = None;
     }
+}
+
+/// Record an open in the library, but only when the path round-trips through
+/// UTF-8. `to_string_lossy` would map an unpaired surrogate to U+FFFD, so a
+/// shelf row could later name a *different* file; such a document still opens
+/// for this session (the token holds the exact `PathBuf`, and bookmarks and
+/// highlights are keyed by the content id) — it just never joins the shelf.
+/// Reading state degrades gracefully too: nothing is saved unless a row
+/// already exists for the same content.
+fn upsert_library_row(
+    store: &Store,
+    id: &str,
+    path: &Path,
+    page_count: u16,
+) -> Result<(), String> {
+    let Some(stored) = path.to_str() else {
+        eprintln!(
+            "not adding to the library, path is not valid UTF-8: {}",
+            path.display()
+        );
+        return Ok(());
+    };
+    store.upsert_document(id, stored, page_count)
+}
+
+/// Absolute form of a path about to be opened and stored. Token paths and
+/// library rows are already absolute; this only guards the invariant so a
+/// relative path (a test, or a future caller) can never become a
+/// cwd-dependent `documents.path` row. No filesystem access.
+fn absolute_for_open(path: &Path) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("cannot resolve {}: {e}", path.display());
+        format!("cannot resolve {}: {e}", crate::auth::file_label(path))
+    })?;
+    crate::auth::absolute_path(path, &cwd)
 }
 
 fn render_uncached(
@@ -681,6 +767,7 @@ fn render_page_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     #[test]
     fn unset_override_is_ignored() {
@@ -712,6 +799,152 @@ mod tests {
         assert_eq!(
             data_dir_override(Some(path.clone().into_os_string())),
             Some(path)
+        );
+    }
+
+    #[test]
+    fn relative_library_row_is_refused_not_resolved_against_cwd() {
+        let tmp = TempDir::new("hearthside-recent");
+        let dir = tmp.path();
+        let store = Store::open_at(dir.join("library.db")).expect("store");
+        store
+            .upsert_document("legacy", "books/legacy.pdf", 1)
+            .expect("upsert legacy row");
+        let absolute = dir.join("absolute.pdf");
+        store
+            .upsert_document("absolute", &absolute.to_string_lossy(), 1)
+            .expect("upsert absolute row");
+        let state = EngineState::with_store(store);
+
+        // The exact function `open_recent` calls: a round-1 relative row is
+        // reported missing, never joined to this process's cwd — and the
+        // error drops the row's directory component.
+        assert_eq!(
+            state.recent_path("legacy").unwrap_err(),
+            "file not found: legacy.pdf"
+        );
+        assert_eq!(state.recent_path("missing").unwrap_err(), "unknown document");
+        assert_eq!(
+            state.recent_path("absolute").expect("absolute row"),
+            absolute
+        );
+    }
+
+    #[test]
+    fn relative_open_paths_are_made_absolute() {
+        let absolute = absolute_for_open(Path::new("book.pdf")).expect("absolutize");
+        assert!(absolute.is_absolute());
+        assert!(absolute.ends_with("book.pdf"));
+    }
+
+    #[test]
+    fn open_errors_name_the_file_but_never_the_directory() {
+        let tmp = TempDir::new("hearthside-engine-errors");
+        let dir = tmp.path();
+        let dir_name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let store = Store::open_at(dir.join("library.db")).expect("store");
+        // A shelf row whose absolute file the user has since deleted.
+        let missing = dir.join("missing-book.pdf");
+        store
+            .upsert_document("gone", &missing.to_string_lossy(), 1)
+            .expect("upsert row");
+        let state = EngineState::with_store(store);
+
+        let errors = [
+            // Missing file behind a token (deleted after the user chose it).
+            state
+                .open_path(dir.join("missing-book.pdf"), None)
+                .unwrap_err(),
+            // Missing file behind a library id (deleted after the shelf list).
+            state
+                .recent_path("gone")
+                .and_then(|path| state.open_path(path, None))
+                .unwrap_err(),
+            // The content-hash read fails before the PDF is parsed.
+            store::content_hash(&dir.join("missing-hash.pdf")).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(
+                !error.contains(&dir_name),
+                "error leaks the temp directory: {error}"
+            );
+            assert!(error.contains(".pdf"), "error must name the file: {error}");
+        }
+    }
+
+    #[test]
+    fn malformed_pdf_error_names_the_file_but_never_the_directory() {
+        let tmp = TempDir::new("hearthside-engine-malformed");
+        let dir = tmp.path();
+        let dir_name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let bad = dir.join("corrupt-book.pdf");
+        std::fs::write(&bad, b"this is not a PDF").expect("write bad file");
+        let state =
+            EngineState::with_store(Store::open_at(dir.join("library.db")).expect("store"));
+
+        let error = state.open_path(bad, None).unwrap_err();
+        assert!(
+            !error.contains(&dir_name),
+            "error leaks the temp directory: {error}"
+        );
+        assert!(
+            error.contains("corrupt-book.pdf"),
+            "error must name the file: {error}"
+        );
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn unpaired_surrogate_path_is_not_persisted() {
+        // NTFS stores arbitrary UTF-16, but UTF-8 cannot represent an
+        // unpaired surrogate: `to_string_lossy` would silently name a
+        // different file, so such a path must never reach `documents.path`.
+        // The decision does not need the file to exist on disk.
+        let fixture = TempDir::new("hearthside-engine-non-utf8");
+        #[cfg(windows)]
+        let path = {
+            use std::os::windows::ffi::OsStringExt;
+            let mut wide: Vec<u16> = "unpaired-".encode_utf16().collect();
+            wide.push(0xD800); // lone high surrogate
+            wide.extend(".pdf".encode_utf16());
+            fixture.path().join(OsString::from_wide(&wide))
+        };
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStringExt;
+            let mut name = b"unpaired-".to_vec();
+            name.push(0xFF); // not valid UTF-8
+            name.extend(b".pdf");
+            fixture.path().join(OsString::from_vec(name))
+        };
+
+        assert!(path.to_str().is_none(), "the fixture must not be UTF-8");
+        let db = TempDir::new("hearthside-engine-non-utf8-db");
+        let store = Store::open_at(db.path().join("library.db")).expect("store");
+        upsert_library_row(&store, "surrogate-id", &path, 1).expect("skip is not an error");
+        assert_eq!(
+            store.document_path("surrogate-id").expect("lookup"),
+            None,
+            "a lossy path must never reach the documents table"
+        );
+        assert!(store.list_recent_documents(10).expect("recents").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_relative_path_refusal_names_only_the_file() {
+        let db = TempDir::new("hearthside-engine-drive-relative");
+        let state = EngineState::with_store(
+            Store::open_at(db.path().join("library.db")).expect("store"),
+        );
+        // `C:book.pdf` cannot be made absolute without filesystem access.
+        let error = state
+            .open_path(PathBuf::from("C:book.pdf"), None)
+            .unwrap_err();
+        assert!(error.contains("book.pdf"), "error must name the file: {error}");
+        assert!(
+            !error.contains("C:"),
+            "error leaks the drive-relative prefix: {error}"
         );
     }
 }

@@ -6,7 +6,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, isCspViolation, isIpcFallback } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  isCspViolation,
+  isIpcFallback,
+  openFromShelf,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -26,8 +34,16 @@ const ILLEGAL_EVAL = `(() => {
 })()`;
 
 test('CSP keeps Tauri IPC fast while refusing eval and inline scripts', { skip }, async (t) => {
-  const app = await launchApp();
+  // Launch with the PDF as the command-line document so the app can open it
+  // without a native dialog (and without a raw-path invoke).
+  const dataDir = tempDataDir();
+  const pdfPath = writePdf(path.join(dataDir, 'csp-check.pdf'), [
+    { text: 'CSP check page 1' },
+    { text: 'CSP check page 2' },
+  ]);
+  const app = await launchApp({ dataDir, args: [pdfPath] });
   t.after(() => app.close());
+  await waitForReader(app, 'csp-check.pdf');
 
   // Reload with Log/Runtime already recording so the whole boot is observed.
   // Only the new document's entries count: a reload aborts IPC requests the
@@ -54,12 +70,14 @@ test('CSP keeps Tauri IPC fast while refusing eval and inline scripts', { skip }
   const recents = await app.invoke('list_recent_documents');
   assert.ok(Array.isArray(recents), 'list_recent_documents must resolve to an array');
 
-  const pdfPath = writePdf(path.join(app.dataDir, 'csp-check.pdf'), [
-    { text: 'CSP check page 1' },
-    { text: 'CSP check page 2' },
-  ]);
-  const info = await app.invoke('open_document', { path: pdfPath, password: null });
-  assert.equal(info.pageCount, 2);
+  // The startup open registered the document in recents (the reload handed
+  // the startup slot out already), so reopen it through the shelf — the
+  // user-facing path that does not pass a raw path from the webview.
+  await openFromShelf(app, 'csp-check.pdf');
+  await app.waitFor(
+    `document.getElementById('pg-indicator').textContent.endsWith('/ 2')`,
+    20_000,
+  );
 
   // render_page returns PNG bytes through IPC; they must decode as a blob:
   // image (blob: is allowed by img-src, and the bytes must not be mangled by

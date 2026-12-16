@@ -6,7 +6,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { launchApp, skipReason, openFromShelf } from './harness.mjs';
+import {
+  launchApp,
+  skipReason,
+  openFromShelf,
+  tempDataDir,
+  waitForReader,
+} from './harness.mjs';
 import { writePdf } from './pdf.mjs';
 
 const skip = skipReason();
@@ -46,16 +52,20 @@ function assertAligned({ image, textLayer }, label) {
 }
 
 test('page bitmap and text layer stay aligned across a page turn', { skip }, async (t) => {
-  const app = await launchApp();
-  t.after(() => app.close());
-
+  // The PDF must exist before launch: the command line is how the suite
+  // opens a document without a native file dialog.
+  const dataDir = tempDataDir();
   const pdfPath = writePdf(
-    path.join(app.dataDir, 'render-check.pdf'),
+    path.join(dataDir, 'render-check.pdf'),
     PAGE_TEXT.map((text) => ({ lines: [text] })),
   );
+  const app = await launchApp({ dataDir, args: [pdfPath] });
+  t.after(() => app.close());
 
-  // Seed and open through the shelf, exactly like the XSS test.
-  await app.invoke('open_document', { path: pdfPath, password: null });
+  // Opening via the command line is the real "Open with…" flow. A reload
+  // returns to the shelf (the startup document is handed out once) with the
+  // book now in recents, so the click below is the returning-user path.
+  await waitForReader(app, 'render-check.pdf');
   await app.reload();
   await openFromShelf(app, 'render-check.pdf');
 

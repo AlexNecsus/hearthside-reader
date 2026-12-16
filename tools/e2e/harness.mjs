@@ -169,9 +169,13 @@ async function removeDirWithRetries(dir, attempts = 40, delayMs = 250) {
 }
 
 class App {
-  constructor({ dataDir, port }) {
+  constructor({ dataDir, port, args = [], cwd }) {
     this.dataDir = dataDir;
     this.port = port;
+    this.args = args;
+    // undefined = inherit the test runner's cwd. A fresh-process test passes
+    // a different cwd so relative library rows cannot masquerade as the book.
+    this.cwd = cwd;
     this.child = null;
     this.cdp = null;
     this.entries = [];
@@ -196,7 +200,12 @@ class App {
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         `--remote-debugging-port=${this.port} --remote-debugging-address=127.0.0.1`,
     };
-    this.child = spawn(exePath(), [], { env, stdio: 'ignore', windowsHide: false });
+    this.child = spawn(exePath(), this.args, {
+      env,
+      stdio: 'ignore',
+      windowsHide: false,
+      cwd: this.cwd,
+    });
     this.child.on('error', (error) => {
       this.spawnError = error;
     });
@@ -396,14 +405,19 @@ class App {
     return !this.child || this.child.exitCode !== null || this.child.signalCode !== null;
   }
 
-  async close() {
+  /**
+   * Kill the app (and its WebView2 helpers). The throwaway data dir is
+   * removed unless `keepDataDir` is set — a fresh-process test needs the
+   * library.db and WebView2 profile to survive into the next launch.
+   */
+  async close({ keepDataDir = false } = {}) {
     if (this.closed) return;
     this.closed = true;
     this.cdp?.close();
     const pid = this.child?.pid;
     if (pid && !this.#hasExited()) this.#killTree(pid);
     await this.#waitForExit();
-    await removeDirWithRetries(this.dataDir);
+    if (!keepDataDir) await removeDirWithRetries(this.dataDir);
   }
 
   #killTree(pid) {
@@ -441,17 +455,30 @@ class App {
 }
 
 /**
+ * Fresh temp data dir for a launch whose PDFs must exist before the process
+ * starts (the command-line document is read at boot). `launchApp` removes it
+ * on close when passed back as `dataDir`.
+ */
+export function tempDataDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'hearthside-e2e-'));
+}
+
+/**
  * Launch the release app against a fresh temp data dir (or `dataDir`).
+ * `args` go to the executable — the suite uses `[pdfPath]` to open a
+ * document the way "Open with…" does. `cwd` is the child's working
+ * directory (default: the test runner's), which decides how a relative
+ * command-line argument is resolved at startup.
  * The caller owns cleanup: always call `app.close()` (e.g. from `t.after`).
  */
-export async function launchApp({ dataDir } = {}) {
+export async function launchApp({ dataDir, args = [], cwd } = {}) {
   const dir = dataDir
     ? path.resolve(dataDir)
     : fs.mkdtempSync(path.join(os.tmpdir(), 'hearthside-e2e-'));
   let app = null;
   try {
     const port = await freePort();
-    app = new App({ dataDir: dir, port });
+    app = new App({ dataDir: dir, port, args, cwd });
     await app.start();
     return app;
   } catch (error) {
@@ -462,12 +489,31 @@ export async function launchApp({ dataDir } = {}) {
   }
 }
 
+/** Remove a temp data dir the suite created but no app `close()` owns. */
+export async function removeDataDir(dir) {
+  await removeDirWithRetries(dir);
+}
+
 /**
- * Open a PDF through the shelf the way a user would: it must already be in
- * recents (seed with `invoke('open_document')` + `reload()`), then click its
- * spine.
+ * Wait until the reader shows `fileName` — e.g. after a `launchApp({ args })`
+ * command-line open. Checks the title, not just the stage, so a different
+ * document opening by accident cannot satisfy it.
  */
-export async function openFromShelf(app, fileName) {
+export async function waitForReader(app, fileName) {
+  await app.waitFor(
+    `document.getElementById('stage').hidden === false &&
+     document.getElementById('doc-title').textContent === ${JSON.stringify(fileName)}`,
+    20_000,
+  );
+}
+
+/**
+ * Click a PDF's spine on the shelf. The document must already be in recents
+ * (any successful open registers it — in this suite, launching with the PDF
+ * as a command-line argument). Does not wait for the reader: a locked book
+ * opens the password modal instead of the stage.
+ */
+export async function clickShelfBook(app, fileName) {
   const name = JSON.stringify(fileName);
   await app.waitFor(
     `Array.from(document.querySelectorAll('.book')).some((book) => book.title.includes(${name}))`,
@@ -481,5 +527,13 @@ export async function openFromShelf(app, fileName) {
     return true;
   })()`);
   if (!clicked) throw new Error(`shelf has no book for ${fileName}`);
+}
+
+/**
+ * Open a PDF through the shelf the way a user would: click its spine, then
+ * wait for the reader to show it.
+ */
+export async function openFromShelf(app, fileName) {
+  await clickShelfBook(app, fileName);
   await app.waitFor(`document.getElementById('stage').hidden === false`, 20_000);
 }
