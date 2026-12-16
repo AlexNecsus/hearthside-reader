@@ -94,8 +94,6 @@
       </aside>
     </main>
 
-    <div class="status" id="status"></div>
-
     <footer class="toolbar" id="toolbar" hidden>
       <button id="prev" class="btn" title="Previous page (← / PgUp)">‹</button>
       <button class="pg-indicator" id="pg-indicator" title="Click to type a page number">PG – / –</button>
@@ -193,11 +191,7 @@
       </div>
     </div>
 
-    <div id="cap-notice" class="cap-notice" hidden>
-      <h2 class="px">FIVE WINDOWS OPEN</h2>
-      <p>Five reading windows are already open. Close one to open another.</p>
-      <p class="dim">This window will close in a few seconds.</p>
-    </div>
+    <div id="toast" class="toast" hidden role="status"></div>
 
     <script src="vendor/page-flip.js"></script>
     <script type="module" src="main.js"></script>

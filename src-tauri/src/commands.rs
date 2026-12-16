@@ -218,6 +218,13 @@ pub async fn list_recent_documents(
     state.list_recent_documents()
 }
 
+/// Removes a document and its bookmarks/highlights from the shelf.
+/// The file on disk is never touched.
+#[tauri::command]
+pub async fn remove_document(state: State<'_, EngineState>, id: String) -> Result<(), String> {
+    state.remove_document(&id)
+}
+
 /// This window's slot number (1..=5), claimed at startup by holding a
 /// per-user lock file. The frontend must tell two "no slot" cases apart:
 /// `full` means all five are genuinely held (show the cap notice and close);

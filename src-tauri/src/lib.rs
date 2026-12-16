@@ -83,6 +83,7 @@ pub fn run() {
             commands::remove_highlight,
             commands::list_highlights,
             commands::list_recent_documents,
+            commands::remove_document,
             commands::migration_notice,
             commands::window_slot,
             commands::share_document,
