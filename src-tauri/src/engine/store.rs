@@ -403,8 +403,25 @@ impl Store {
             .map_err(|e| format!("list highlights: {e}"))
     }
 
-    pub fn list_recent_documents(&self, limit: u32) -> Result<Vec<RecentDoc>, String> {
+    /// Deletes a document and its annotations from the library (shelf
+    /// removal). The file on disk is never touched.
+    pub fn delete_document(&self, id: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        conn.execute("DELETE FROM bookmarks WHERE doc_id = ?1", params![id])
+            .map_err(|e| format!("delete bookmarks: {e}"))?;
+        conn.execute("DELETE FROM highlights WHERE doc_id = ?1", params![id])
+            .map_err(|e| format!("delete highlights: {e}"))?;
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("scanned-dismissed:{id}")],
+        )
+        .map_err(|e| format!("delete setting: {e}"))?;
+        conn.execute("DELETE FROM documents WHERE id = ?1", params![id])
+            .map_err(|e| format!("delete document: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_recent_documents(&self, limit: u32) -> Result<Vec<RecentDoc>, String> {        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
         let mut stmt = conn
             .prepare(
                 "SELECT d.id, d.path, d.page_count, d.last_page, d.updated_at,

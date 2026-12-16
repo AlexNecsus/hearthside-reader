@@ -1,8 +1,9 @@
-// Window-slot cap end-to-end: slot N is an exclusively held lock file at
-// <data dir>/webview/slots/slot-N.lock. The frontend must show the cap notice
-// and auto-close only when all five are genuinely held, and must boot normally
-// on slot 1 otherwise. A claim that fails with an I/O error is not the cap:
-// the window must still boot (unnumbered) and read PDFs.
+// Window slots end-to-end: slot N is an exclusively held lock file at
+// <data dir>/webview/slots/slot-N.lock. There is no hard cap: holding slots
+// 1..5 means the next launch claims slot 6 and shows the "more than 5
+// windows" performance warning instead of being blocked. A claim that fails
+// with an I/O error is not a cap either: the window must still boot
+// (unnumbered) and read PDFs.
 //
 // Node cannot open a Windows file with share mode 0 (libuv always shares
 // read/write/delete), so the test holds the five lock files from a small
@@ -99,7 +100,7 @@ async function stopHolder(child) {
   });
 }
 
-test('all five slots held: cap notice shown, no slot chip', { skip }, async (t) => {
+test('slots 1-5 held: sixth launch claims slot 6, warns, keeps running', { skip }, async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearthside-e2e-slots-'));
   const slotsDir = path.join(dataDir, 'webview', 'slots');
   let holder = null;
@@ -125,15 +126,17 @@ test('all five slots held: cap notice shown, no slot chip', { skip }, async (t) 
   app = await launchApp({ dataDir });
 
   const status = await app.invoke('window_slot');
-  assert.deepEqual(status, { slot: null, full: true, error: null });
-  assert.equal(await app.evaluate(`document.documentElement.dataset.windowSlot`), 'full');
-  assert.equal(await app.evaluate(`document.getElementById('cap-notice').hidden`), false);
-  assert.equal(await app.evaluate(`document.getElementById('win-chip').hidden`), true);
-  // The cap notice's auto-close must actually end the process.
-  await app.waitForAppExit(10_000);
+  assert.deepEqual(status, { slot: 6, full: false, error: null });
+  assert.equal(await app.evaluate(`document.documentElement.dataset.windowSlot`), 'slot');
+  assert.equal(await app.evaluate(`document.getElementById('win-chip').hidden`), false);
+  assert.equal(await app.evaluate(`document.getElementById('win-chip').textContent`), '6');
+  // The performance warning shows, but nothing blocks or closes the window.
+  assert.equal(await app.evaluate(`document.getElementById('toast').hidden`), false);
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.equal(await app.evaluate(`document.title.startsWith('Hearthside Reader')`), true);
 });
 
-test('a normal launch claims slot 1 and does not show the cap notice', { skip }, async (t) => {
+test('a normal launch claims slot 1 and shows no warning', { skip }, async (t) => {
   const app = await launchApp();
   t.after(() => app.close());
 
@@ -141,7 +144,7 @@ test('a normal launch claims slot 1 and does not show the cap notice', { skip },
   assert.deepEqual(status, { slot: 1, full: false, error: null });
   assert.equal(await app.evaluate(`document.getElementById('win-chip').hidden`), false);
   assert.equal(await app.evaluate(`document.getElementById('win-chip').textContent`), '1');
-  assert.equal(await app.evaluate(`document.getElementById('cap-notice').hidden`), true);
+  assert.equal(await app.evaluate(`document.getElementById('toast').hidden`), true);
   assert.ok(
     fs.existsSync(path.join(app.dataDir, 'webview', 'slots', 'slot-1.lock')),
     'slot 1 lock file must live under the throwaway data dir',
@@ -173,7 +176,7 @@ test('unusable slots path: window runs normally without a slot', { skip }, async
   app = await launchApp({ dataDir, args: [pdfPath] });
 
   assert.equal(await app.evaluate(`document.documentElement.dataset.windowSlot`), 'unavailable');
-  assert.equal(await app.evaluate(`document.getElementById('cap-notice').hidden`), true);
+  assert.equal(await app.evaluate(`document.getElementById('toast').hidden`), true);
   assert.equal(await app.evaluate(`document.getElementById('win-chip').hidden`), true);
 
   // The reading path must not depend on the claim: open a PDF anyway.

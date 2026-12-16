@@ -671,9 +671,14 @@ impl EngineState {
         self.store.list_highlights(&id)
     }
 
+    /// Removes a document and its annotations from the library (the file on
+    /// disk is never touched).
+    pub fn remove_document(&self, id: &str) -> Result<(), String> {
+        self.store.delete_document(id)
+    }
+
     /// Recent documents for the shelf view, most recently opened first.
-    pub fn list_recent_documents(&self) -> Result<Vec<RecentDocInfo>, String> {
-        Ok(self
+    pub fn list_recent_documents(&self) -> Result<Vec<RecentDocInfo>, String> {        Ok(self
             .store
             .list_recent_documents(50)?
             .into_iter()

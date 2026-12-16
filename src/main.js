@@ -7,7 +7,6 @@ const img = document.getElementById('page-img');
 const textHost = document.getElementById('text-layer-host');
 const hlHost = document.getElementById('hl-layer-host');
 const ribbon = document.getElementById('ribbon');
-const statusEl = document.getElementById('status');
 const pgIndicator = document.getElementById('pg-indicator');
 const pgEdit = document.getElementById('pg-edit');
 const pgInput = document.getElementById('pg-input');
@@ -140,7 +139,6 @@ async function showPage(index) {
   if (!doc) return;
   pageIndex = Math.max(0, Math.min(index, doc.pageCount - 1));
   const my = ++requestId;
-  statusEl.textContent = 'Rendering…';
   try {
     // Render at devicePixelRatio for crisp pixels; the engine snaps the scale
     // to 5% buckets for caching, the display size stays exact.
@@ -168,7 +166,6 @@ async function showPage(index) {
     pageWrap.style.width = `${Math.round(pageW * css)}px`;
     pageWrap.style.height = `${Math.round(pageH * css)}px`;
     pageWrap.hidden = false;
-    statusEl.textContent = '';
     updateChrome();
     updateRibbon(false);
     persistState();
@@ -177,7 +174,7 @@ async function showPage(index) {
     loadTextLayer(pageIndex);
     spPrefetch();
   } catch (err) {
-    if (my === requestId) statusEl.textContent = String(err);
+    if (my === requestId) showToast(String(err));
   }
 }
 
@@ -386,7 +383,7 @@ for (const swatch of selPopup.querySelectorAll('.swatch[data-color]')) {
       highlights = await invoke('list_highlights');
       renderHighlights();
     } catch (err) {
-      statusEl.textContent = String(err);
+      showToast(String(err));
     }
     sel.removeAllRanges();
     hideSelPopup();
@@ -421,7 +418,7 @@ hlRemoveBtn.addEventListener('click', async () => {
     highlights = await invoke('list_highlights');
     renderHighlights();
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
   hideHlPopup();
 });
@@ -461,7 +458,7 @@ bmToggle.addEventListener('click', async () => {
     refreshRibbon(true);
     renderDrawer();
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
 });
 
@@ -626,7 +623,7 @@ async function renderShelf() {
   try {
     recents = await invoke('list_recent_documents');
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
   shelfEmpty.hidden = recents.length > 0;
   let prevColor = null;
@@ -656,6 +653,20 @@ async function renderShelf() {
     prog.appendChild(bar);
 
     book.append(title, prog);
+    const rm = document.createElement('button');
+    rm.className = 'book-rm';
+    rm.textContent = '×';
+    rm.title = 'Remove from shelf';
+    rm.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await invoke('remove_document', { id: d.id });
+        renderShelf();
+      } catch (err) {
+        showToast(String(err));
+      }
+    });
+    book.appendChild(rm);
     if (d.bookmarkCount > 0) {
       const tab = document.createElement('span');
       tab.className = 'bm-tab';
@@ -827,7 +838,6 @@ licensesModal.addEventListener('mousedown', (e) => {
 // token or library id — after the user types a password. The webview never
 // holds or resends a filesystem path.
 async function openVia(opening, retry) {
-  statusEl.textContent = 'Opening…';
   try {
     doc = await opening;
     pendingRetry = null;
@@ -846,9 +856,8 @@ async function openVia(opening, retry) {
       pwInput.value = '';
       pwModal.hidden = false;
       pwInput.focus();
-      statusEl.textContent = '';
     } else {
-      statusEl.textContent = msg;
+      showToast(msg);
     }
   }
 }
@@ -882,7 +891,6 @@ pwInput.addEventListener('keydown', (e) => {
 pwCancel.addEventListener('click', () => {
   pwModal.hidden = true;
   pendingRetry = null;
-  statusEl.textContent = 'Open cancelled.';
 });
 
 async function applyDoc() {
@@ -925,7 +933,7 @@ openBtn.addEventListener('click', async () => {
     const chosen = await invoke('pick_document');
     if (chosen) openToken(chosen.token);
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
 });
 
@@ -938,7 +946,7 @@ listen('tauri://drag-leave', () => stage.classList.remove('drag-over'));
 listen('open-requested', (e) => {
   stage.classList.remove('drag-over');
   if (e.payload) openToken(e.payload.token);
-  else statusEl.textContent = 'Drop a PDF file';
+  else showToast('Drop a PDF file');
 });
 
 // --- Sharing ---
@@ -952,13 +960,12 @@ function shareStatus(info) {
 }
 
 // Thin wrapper: the backend decides whether a document is open, builds the
-// Windows data package, and reports what it shared. Errors land on the same
-// status line as every other command failure.
+// Windows data package, and reports what it shared. Errors go to the toast.
 async function shareDocument() {
   try {
-    statusEl.textContent = shareStatus(await invoke('share_document'));
+    showToast(shareStatus(await invoke('share_document')));
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
 }
 
@@ -967,9 +974,9 @@ async function shareDocument() {
 // a path supplied by the page.
 async function shareRecent(d) {
   try {
-    statusEl.textContent = shareStatus(await invoke('share_recent', { id: d.id }));
+    showToast(shareStatus(await invoke('share_recent', { id: d.id })));
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
 }
 
@@ -978,11 +985,11 @@ shareBtn.addEventListener('click', shareDocument);
 // The WebView2 context-menu item shares on its own thread, so its outcome
 // arrives as an event rather than an invoke rejection.
 listen('share-dry-run', (event) => {
-  statusEl.textContent = shareStatus(event.payload);
+  showToast(shareStatus(event.payload));
 });
 
 listen('share-error', (event) => {
-  statusEl.textContent = String(event.payload);
+  showToast(String(event.payload));
 });
 
 // --- Navigation ---
@@ -1201,7 +1208,7 @@ async function renderBookPage(i) {
     img.src = url;
     el.replaceChildren(img);
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
   }
 }
 
@@ -1389,7 +1396,7 @@ async function spRender(el, index) {
     img.src = url;
     el.dataset.page = String(index); // marks this slot's content for reuse
   } catch (err) {
-    statusEl.textContent = String(err);
+    showToast(String(err));
     img.style.visibility = '';
   }
 }
@@ -1748,12 +1755,27 @@ function moonPhaseIndex(date = new Date()) {
   return Math.round(frac * 8) % 8;
 }
 
-// Window identity: this process claimed a numbered slot (1..=5) by holding
-// <data dir>/slots/slot-N.lock at startup. Show the chip + OS title. Only a
-// genuinely full house (`full`) gets the notice and auto-close; a claim that
-// failed for another reason (I/O error) still runs normally, just unnumbered.
-// `data-window-slot` is the boot marker for the e2e harness: chip-or-notice
-// cannot tell a slotless-but-working start from a boot that never got this far.
+// Dismissible toast for small non-blocking notices (window-count warning,
+// share results). Auto-fades; honors the motion setting.
+let toastTimer = null;
+function showToast(text, ms = 4000) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.hidden = false;
+  el.classList.remove('fading');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.add('fading');
+    setTimeout(() => { el.hidden = true; }, motionMode === 'off' ? 0 : 220);
+  }, ms);
+}
+
+// Window identity: this process claimed a numbered slot by holding
+// <data dir>/slots/slot-N.lock at startup. Show the chip + OS title. There
+// is no hard cap (user decision): past WARN_THRESHOLD windows we show a
+// "may affect performance" toast but keep running; a claim that failed for
+// an I/O reason (or the pathological scan bound) runs normally, unnumbered.
+// `data-window-slot` is the boot marker for the e2e harness.
 async function initWindowSlot() {
   const claim = await invoke('window_slot').catch((error) => ({
     slot: null,
@@ -1761,22 +1783,19 @@ async function initWindowSlot() {
     error: String(error),
   }));
   if (claim?.slot == null) {
-    if (claim?.full) {
-      document.documentElement.dataset.windowSlot = 'full';
-      document.getElementById('cap-notice').hidden = false;
-      setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 3500);
-      return false;
-    }
     document.documentElement.dataset.windowSlot = 'unavailable';
-    console.warn('window slot unavailable:', claim?.error ?? 'unknown error');
+    console.warn('window slot unavailable:', claim?.full ? 'scan bound reached' : (claim?.error ?? 'unknown error'));
     return true;
   }
   document.documentElement.dataset.windowSlot = 'slot';
   const chip = document.getElementById('win-chip');
   chip.hidden = false;
-  chip.dataset.slot = claim.slot;
+  chip.dataset.slot = ((claim.slot - 1) % 5) + 1; // colors cycle the palette
   chip.textContent = claim.slot;
   window.__TAURI__.window.getCurrentWindow().setTitle(`Hearthside Reader #${claim.slot}`);
+  if (claim.slot > 5) {
+    showToast('More than 5 reading windows may affect your PC performance.', 6000);
+  }
   return true;
 }
 
