@@ -199,6 +199,11 @@ pub struct DocInfo {
     pub page_count: u16,
     pub page_width: f32,
     pub page_height: f32,
+    /// Displayed (post-/Rotate) size of every page in points, indexed by
+    /// page. `page_width`/`page_height` are only the first page's size (the
+    /// book view's reference sheet); documents mixing sizes or orientations
+    /// need the per-page values to size each page's frame.
+    pub page_sizes: Vec<[f32; 2]>,
     pub state: Option<ReadingState>,
 }
 
@@ -212,6 +217,38 @@ pub struct RecentDocInfo {
     pub bookmark_count: i64,
     pub bookmark_color: Option<String>,
     pub exists: bool,
+}
+
+/// Displayed (post-/Rotate) size of every page, in points, indexed by page.
+///
+/// `FPDF_GetPageSizeByIndexF` parses only the page dictionary, not the page
+/// content, so this stays cheap even for 1000+ pages (probed in
+/// `tests/perf.rs`); loading each page to read its size would not be. A page
+/// whose size cannot be read, or is implausible for an untrusted PDF, falls
+/// back to the first page's size so the vector always has exactly one entry
+/// per page — the frontend indexes it by page number.
+fn collect_page_sizes(document: &PdfDocument, fallback: [f32; 2]) -> Vec<[f32; 2]> {
+    let pages = document.pages();
+    let mut sizes = Vec::with_capacity(pages.len() as usize);
+    for index in pages.as_range() {
+        let size = pages
+            .page_size(index)
+            .map(|rect| (rect.width().value, rect.height().value))
+            .ok()
+            .filter(|(w, h)| {
+                // Same validity rule as rendering (render_page_at): NaN fails
+                // these comparisons; absurd sizes would break the layout.
+                w.is_finite()
+                    && h.is_finite()
+                    && f64::from(*w) >= MIN_PAGE_SIDE_PT
+                    && f64::from(*h) >= MIN_PAGE_SIDE_PT
+            });
+        sizes.push(match size {
+            Some((w, h)) => [w, h],
+            None => fallback,
+        });
+    }
+    sizes
 }
 
 struct EngineDoc {
@@ -275,7 +312,7 @@ impl EngineState {
         }
 
         let id = store::content_hash(&path)?;
-        let (document, page_count, page_width, page_height) = {
+        let (document, page_count, page_width, page_height, page_sizes) = {
             let _pdf = pdfium_lock();
             // Lazy file-based loading for the common case. The file loader
             // borrows the password for the document's whole lifetime, so the
@@ -306,14 +343,20 @@ impl EngineState {
             })?;
             let document = LockedDocument::new(document);
 
-            let (page_count, page_width, page_height) = {
+            let (page_count, page_width, page_height, page_sizes) = {
                 let pages = document.pages();
                 let first = pages
                     .first()
                     .map_err(|_| "document has no pages".to_string())?;
-                (pages.len(), first.width().value, first.height().value)
+                let page_width = first.width().value;
+                let page_height = first.height().value;
+                // `first` borrows a page handle; release it before walking
+                // every page dictionary.
+                drop(first);
+                let page_sizes = collect_page_sizes(&document, [page_width, page_height]);
+                (pages.len(), page_width, page_height, page_sizes)
             };
-            (document, page_count, page_width, page_height)
+            (document, page_count, page_width, page_height, page_sizes)
         };
 
         // Restored state survives renames via the content hash; clamp in case
@@ -367,6 +410,7 @@ impl EngineState {
             page_count,
             page_width,
             page_height,
+            page_sizes,
             state,
         })
     }

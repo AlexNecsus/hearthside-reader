@@ -710,6 +710,11 @@ body {
 .spage {
   position: absolute;
   inset: 0;
+  /* The incoming slide slot gets its own (target page) width/height and an
+     explicit left/top from JS; auto margins cannot centre a slot wider than
+     the clip (negative auto margins resolve to 0 on the left, CSS 2.1
+     §10.3.7), which left the page flush with one edge and made the travel
+     short. A full-size slot (sp-a) is unaffected. */
   background: var(--paper);
   color: var(--paper-ink);
   box-shadow:

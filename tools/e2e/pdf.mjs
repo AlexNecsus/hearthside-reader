@@ -30,6 +30,11 @@ function formatNumber(value) {
 /**
  * Build a PDF byte buffer. Each page spec accepts `{ width, height, text }`
  * or `{ width, height, lines: [...] }`; lines are laid out top to bottom.
+ * An optional `rotate` (90/180/270) sets the page's /Rotate entry.
+ *
+ * `cropBox: [left, bottom, right, top]` sets /CropBox (defaulting to the
+ * MediaBox) and `content` replaces the generated text stream, for tests
+ * that need shapes at exact page coordinates. Both use raw PDF page space.
  */
 export function buildPdf(pages) {
   if (!Array.isArray(pages) || pages.length === 0) {
@@ -46,10 +51,18 @@ export function buildPdf(pages) {
 
   const height = (page) => page.height ?? DEFAULT_HEIGHT;
   for (let i = 0; i < pageCount; i++) {
+    // /Rotate is the page's intrinsic display rotation; the viewer applies
+    // it to the bitmap (and the text layer rotates to match).
+    const rotate = pages[i].rotate ? ` /Rotate ${pages[i].rotate}` : '';
+    // CropBox defaults to the MediaBox; an offset CropBox crops the visible
+    // page without moving the content coordinate system.
+    const cropBox = pages[i].cropBox
+      ? ` /CropBox [${pages[i].cropBox.map(formatNumber).join(' ')}]`
+      : '';
     objects[3 + i] =
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${formatNumber(pages[i].width ?? DEFAULT_WIDTH)} ` +
-      `${formatNumber(height(pages[i]))}] /Resources << /Font << /F1 ${fontObj} 0 R >> >> ` +
-      `/Contents ${firstContent + i} 0 R >>`;
+      `${formatNumber(height(pages[i]))}]${cropBox}${rotate} ` +
+      `/Resources << /Font << /F1 ${fontObj} 0 R >> >> /Contents ${firstContent + i} 0 R >>`;
   }
   objects[fontObj] =
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
@@ -57,12 +70,14 @@ export function buildPdf(pages) {
   for (let i = 0; i < pageCount; i++) {
     const page = pages[i];
     const lines = Array.isArray(page.lines) ? page.lines : [page.text ?? `Page ${i + 1}`];
-    const stream = lines
-      .map((line, lineIndex) => {
-        const y = height(page) - MARGIN_TOP - lineIndex * (FONT_SIZE + 16);
-        return `BT /F1 ${FONT_SIZE} Tf ${MARGIN_X} ${formatNumber(y)} Td (${escapePdfString(line)}) Tj ET`;
-      })
-      .join('\n');
+    const stream =
+      page.content ??
+      lines
+        .map((line, lineIndex) => {
+          const y = height(page) - MARGIN_TOP - lineIndex * (FONT_SIZE + 16);
+          return `BT /F1 ${FONT_SIZE} Tf ${MARGIN_X} ${formatNumber(y)} Td (${escapePdfString(line)}) Tj ET`;
+        })
+        .join('\n');
     // Length counts stream bytes; callers pass ASCII/Windows-1252 text, so
     // latin1 (one byte per code unit) is exact.
     objects[firstContent + i] =

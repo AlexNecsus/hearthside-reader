@@ -60,8 +60,11 @@ let zoomScale = 1.0; // custom-mode CSS scale
 let viewMode = 'single'; // 'single' | 'spread' — global app setting
 let pageFlip = null; // St.PageFlip instance in spread mode
 let pageEls = []; // spread .fpage divs, lazily filled around the spread
+let bookPageW = 0; // reference sheet size: the flip engine cannot vary it
+let bookPageH = 0;
 let sp = null; // one-page slide state { cur, nxt, anim }
 let spGrab = null; // active slide-drag gesture
+let spSettleTimer = null; // pending slide/abort completion timeout
 let objectUrl = null;
 let requestId = 0; // stale-response guard: latest request wins
 let textRequestId = 0;
@@ -85,17 +88,41 @@ const ZOOM_MAX = 4.0;
 const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
 const BM_COLORS = ['lavender', 'teal', 'sage', 'rose'];
 
-function cssScale() {
-  if (zoomMode === 'custom') return clampZoom(zoomScale);
+// Size of a page in points as displayed (post-/Rotate). A backend without
+// pageSizes, or a failed lookup, falls back to the first page — the old
+// single-frame behaviour — rather than breaking layout.
+function pageSize(index = pageIndex) {
+  const size = doc?.pageSizes?.[index];
+  const valid =
+    size &&
+    Number.isFinite(size[0]) &&
+    Number.isFinite(size[1]) &&
+    size[0] > 0 &&
+    size[1] > 0;
+  return valid ? size : [doc.pageWidth, doc.pageHeight];
+}
+
+// Fit scale for a page of `w × h` points. Fit modes follow the page being
+// displayed: documents with mixed page sizes are why the frame and the fit
+// were computed from two different pages before.
+function fitScale(w, h, pagesWide) {
   const pad = 48;
   const rect = stage.getBoundingClientRect();
   const availW = Math.max(rect.width - pad * 2, 50);
   const availH = Math.max(rect.height - pad * 2, 50);
-  // spread fits a whole two-page spread into the available width
-  const pagesWide = viewMode === 'spread' ? 2 : 1;
-  const fitW = availW / (doc.pageWidth * pagesWide);
-  const fitH = availH / doc.pageHeight;
+  const fitW = availW / (w * pagesWide);
+  const fitH = availH / h;
   return zoomMode === 'fitWidth' ? fitW : Math.min(fitW, fitH);
+}
+
+function cssScale(index = pageIndex) {
+  if (zoomMode === 'custom') return clampZoom(zoomScale);
+  // The flip engine lays every leaf out at one fixed size (see
+  // buildFlipbook), so the book's fit comes from its reference page once,
+  // not from whichever spread happens to be showing.
+  if (viewMode === 'spread') return fitScale(doc.pageWidth, doc.pageHeight, 2);
+  const [w, h] = pageSize(index);
+  return fitScale(w, h, 1);
 }
 
 async function showPage(index) {
@@ -122,9 +149,13 @@ async function showPage(index) {
     // beat (the "millisecond of previous page" flicker). decode() resolves
     // once pixels are ready; errors fall through to the status line.
     try { await img.decode(); } catch { /* decode failures surface via status */ }
-    // the wrap owns the page size; the img fills it (slide stage)
-    pageWrap.style.width = `${Math.round(doc.pageWidth * css)}px`;
-    pageWrap.style.height = `${Math.round(doc.pageHeight * css)}px`;
+    // A zoom/fit settle while the blob decoded starts a newer request; this
+    // one's layout, text layer and prefetch would now be stale.
+    if (my !== requestId) return; // settled or superseded while decoding
+    // the wrap owns this page's size; the img fills it (slide stage)
+    const [pageW, pageH] = pageSize();
+    pageWrap.style.width = `${Math.round(pageW * css)}px`;
+    pageWrap.style.height = `${Math.round(pageH * css)}px`;
     pageWrap.hidden = false;
     statusEl.textContent = '';
     updateChrome();
@@ -932,6 +963,8 @@ function buildFlipbook(startIdx) {
   const scale = cssScale();
   const pageW = Math.round(doc.pageWidth * scale);
   const pageH = Math.round(doc.pageHeight * scale);
+  bookPageW = pageW;
+  bookPageH = pageH;
   // host pinned to exactly 2 page widths — wider silently degrades to portrait
   flipHost.style.width = `${pageW * 2}px`;
   flipHost.style.height = `${pageH}px`;
@@ -979,7 +1012,8 @@ async function renderBookPage(i) {
   const el = pageEls[i];
   if (!el || el.dataset.filled) return;
   el.dataset.filled = '1';
-  const scale = cssScale() * (window.devicePixelRatio || 1);
+  const css = cssScale();
+  const scale = css * (window.devicePixelRatio || 1);
   try {
     const bytes = await invoke('render_page', { index: i, scale });
     // host rebuilt or page pruned while the render was in flight
@@ -989,6 +1023,24 @@ async function renderBookPage(i) {
     img.className = 'fpage-img';
     img.alt = `Page ${i + 1}`;
     img.dataset.url = url;
+    // The flip engine sizes every leaf to the book's reference page, so a
+    // page with a different size/orientation is laid out at its own point
+    // size × zoom, centred and downscaled only if it would overflow the
+    // slot — never stretched to the slot's aspect. Reference-sized pages
+    // keep filling the slot exactly as before.
+    const [pw, ph] = pageSize(i);
+    const reference =
+      Math.abs(pw - doc.pageWidth) < 0.01 && Math.abs(ph - doc.pageHeight) < 0.01;
+    if (!reference) {
+      const dispW = pw * css;
+      const dispH = ph * css;
+      const fit = Math.min(1, bookPageW / dispW, bookPageH / dispH);
+      img.style.position = 'absolute';
+      img.style.left = `${(bookPageW - dispW * fit) / 2}px`;
+      img.style.top = `${(bookPageH - dispH * fit) / 2}px`;
+      img.style.width = `${dispW * fit}px`;
+      img.style.height = `${dispH * fit}px`;
+    }
     img.src = url;
     el.replaceChildren(img);
   } catch (err) {
@@ -1094,6 +1146,9 @@ function mountCurrentView() {
 // Re-render/redisplay the current position (zoom, fit, resize changes).
 function renderCurrentPage() {
   if (!doc) return;
+  // A zoom or fit change invalidates the pixels and travel a slide measured;
+  // settle it first for every entry point (buttons, keys, wheel, resize).
+  settleSlide();
   if (viewMode === 'spread') buildFlipbook(pageIndex);
   else showPage(pageIndex);
 }
@@ -1162,12 +1217,12 @@ function gotoPageAnimated(targetIdx) {
 // --- One-page drag-follow slide (mockup port) ---
 
 function spInit() {
-  sp = { cur: spA, nxt: spB, anim: false };
+  sp = { cur: spA, nxt: spB, anim: false, gen: 0, off: 0, curOff: 0 };
 }
 
 async function spRender(el, index) {
   const img = el.querySelector('img');
-  const scale = cssScale() * (window.devicePixelRatio || 1);
+  const scale = cssScale(index) * (window.devicePixelRatio || 1);
   try {
     const bytes = await invoke('render_page', { index, scale });
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
@@ -1182,10 +1237,60 @@ async function spRender(el, index) {
   }
 }
 
+// Size a slide slot to the page it carries and place it at the centre of
+// the clip. Explicit left/top instead of auto margins: an absolutely
+// positioned slot wider than its container gets margin-left 0 (negative
+// auto margins resolve asymmetrically), which left the incoming landscape
+// page flush against one edge and jumped when the wrap was re-sized.
+function sizeSlideSlot(el, target) {
+  const [w, h] = pageSize(target);
+  const scale = cssScale(target);
+  const wrapW = pageWrap.offsetWidth;
+  const wrapH = pageWrap.offsetHeight;
+  const slotW = Math.round(w * scale);
+  const slotH = Math.round(h * scale);
+  el.style.width = `${slotW}px`;
+  el.style.height = `${slotH}px`;
+  el.style.left = `${(wrapW - slotW) / 2}px`;
+  el.style.top = `${(wrapH - slotH) / 2}px`;
+  // inset:0 in CSS also sets right/bottom; drop them so they cannot
+  // over-constrain (or stretch) the explicitly positioned box.
+  el.style.right = 'auto';
+  el.style.bottom = 'auto';
+}
+
+// Translation currently painted on a slot. A slot can still be mid-bounce
+// from an aborted turn when the next one starts, and getBoundingClientRect
+// includes that transform.
+function currentTranslateX(el) {
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === 'none') return 0;
+  return new DOMMatrixReadOnly(transform).m41;
+}
+
+// Travel that moves a slot wholly outside the clip on its `dir` side,
+// measured from the laid-out box rather than assumed equal to the clip: a
+// mixed-size document's incoming page can be wider or narrower than the
+// page on screen, and both need their own distance to start and end hidden.
+// Subtract any in-flight translation, or an abort's bounce would shorten
+// the measured travel and leave the outgoing page partly visible.
+function offscreenOffset(el, dir) {
+  const clip = el.parentElement.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const dx = currentTranslateX(el);
+  const gap = dir > 0 ? clip.right - (r.left - dx) : clip.left - (r.right - dx);
+  // 1 px of guard so subpixel layout cannot leave a sliver at rest.
+  return dir > 0 ? Math.ceil(gap) + 1 : Math.floor(gap) - 1;
+}
+
 function spPrepare(dir, target) {
   sp.nxt.hidden = false;
   sp.nxt.style.transition = 'none';
-  sp.nxt.style.transform = `translateX(${dir > 0 ? 100 : -100}%)`;
+  sp.nxt.style.transform = 'none'; // measure the box without a stale slide offset
+  sizeSlideSlot(sp.nxt, target);
+  sp.off = offscreenOffset(sp.nxt, dir);
+  sp.curOff = offscreenOffset(sp.cur, -dir);
+  sp.nxt.style.transform = `translateX(${sp.off}px)`;
   sp.nxt.getBoundingClientRect(); // force reflow so the transition runs
   // prefetched slot already holds the target — slide with real content
   if (sp.nxt.dataset.page === String(target)) return null;
@@ -1215,6 +1320,36 @@ function spFinalize() {
   sp.anim = false;
 }
 
+// A zoom, fit or viewport change invalidates the size and travel an active
+// slide measured. Stop it where it is and show the page that is current at
+// this instant at the new layout; stale completions are ignored via sp.gen.
+function settleSlide() {
+  if (!sp) return;
+  if (!spGrab && !sp.anim && !spSettleTimer) return; // nothing in flight
+  if (spSettleTimer) {
+    clearTimeout(spSettleTimer);
+    spSettleTimer = null;
+  }
+  spGrab = null; // the drag's geometry no longer applies
+  sp.gen += 1;
+  spFinalize();
+  updateRibbon(false);
+}
+
+// Complete a committed slide after its animation runs. `gen` makes this a
+// no-op if a layout change settled the slide first (possibly after the
+// target render had already started).
+function scheduleSlideFinish(target, dur) {
+  const gen = ++sp.gen;
+  const timer = setTimeout(async () => {
+    if (spSettleTimer === timer) spSettleTimer = null;
+    if (sp.gen !== gen) return;
+    await showPage(target);
+    if (sp.gen === gen) spFinalize();
+  }, dur);
+  spSettleTimer = timer;
+}
+
 // slide turns get the same floaty, light-page feel as the flip (user
 // feedback: 260/120 ms read as an instant flick, not a page turning)
 const SLIDE_EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
@@ -1233,12 +1368,10 @@ function doSlide(dir, target) {
   // page hides until its render lands and content pops in mid-slide
   spPrepare(dir, target);
   sp.cur.style.transition = sp.nxt.style.transition = `transform ${dur}ms ${SLIDE_EASE}`;
-  sp.cur.style.transform = `translateX(${dir > 0 ? -100 : 100}%)`;
+  sp.cur.style.transform = `translateX(${sp.curOff}px)`;
   sp.nxt.style.transform = 'translateX(0)';
-  setTimeout(async () => {
-    await showPage(target); // real pipeline: layers, ribbon, chrome, persist
-    spFinalize();
-  }, dur);
+  // real pipeline on arrival: layers, ribbon, chrome, persist
+  scheduleSlideFinish(target, dur);
 }
 
 pageWrap.addEventListener('pointerdown', (e) => {
@@ -1254,6 +1387,11 @@ pageWrap.addEventListener('pointerdown', (e) => {
   else return;
   if (dir > 0 && pageIndex >= doc.pageCount - 1) return;
   if (dir < 0 && pageIndex <= 0) return;
+  // A previous abort may still be bouncing back with a restore timeout
+  // pending; settle it (and invalidate its token) before this gesture hides
+  // the layers, or the old timeout would hide the incoming slot and unhide
+  // the text layer/ribbon mid-drag.
+  settleSlide();
   spGrab = { dir, x0: e.clientX, w: r.width, started: false, dx: 0 };
   e.preventDefault();
 });
@@ -1273,9 +1411,9 @@ document.addEventListener('pointermove', (e) => {
   }
   spGrab.dx = dx;
   e.preventDefault();
-  const off = spGrab.dir > 0 ? spGrab.w : -spGrab.w;
+  // sp.off is set by spPrepare from the actual slot width (mixed sizes).
   sp.cur.style.transform = `translateX(${dx}px)`;
-  sp.nxt.style.transform = `translateX(${off + dx}px)`;
+  sp.nxt.style.transform = `translateX(${sp.off + dx}px)`;
 });
 
 document.addEventListener('pointerup', () => {
@@ -1288,23 +1426,23 @@ document.addEventListener('pointerup', () => {
   sp.cur.style.transition = sp.nxt.style.transition = dur ? `transform ${dur}ms ${SLIDE_EASE}` : 'none';
   if (commit) {
     sp.anim = true;
-    sp.cur.style.transform = `translateX(${g.dir > 0 ? -g.w : g.w}px)`;
+    sp.cur.style.transform = `translateX(${sp.curOff}px)`;
     sp.nxt.style.transform = 'translateX(0)';
-    setTimeout(async () => {
-      await showPage(pageIndex + g.dir);
-      spFinalize();
-    }, dur);
+    scheduleSlideFinish(pageIndex + g.dir, dur);
   } else {
     // abort: slide both back, restore layers
     sp.cur.style.transform = 'translateX(0)';
-    sp.nxt.style.transform = `translateX(${g.dir > 0 ? g.w : -g.w}px)`;
-    setTimeout(() => {
-      if (!sp) return;
+    sp.nxt.style.transform = `translateX(${sp.off}px)`;
+    const gen = ++sp.gen;
+    const timer = setTimeout(() => {
+      if (spSettleTimer === timer) spSettleTimer = null;
+      if (sp.gen !== gen) return; // settled by a layout change meanwhile
       sp.nxt.hidden = true;
       sp.cur.style.transition = 'none';
       textHost.hidden = hlHost.hidden = false;
       updateRibbon(false);
     }, dur);
+    spSettleTimer = timer;
   }
 });
 
@@ -1385,6 +1523,9 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (!doc) return;
+    // The slide's clip geometry came from the old viewport, in every zoom
+    // mode — even custom (no re-render) must not leave it mid-flight.
+    settleSlide();
     if (zoomMode === 'custom') updateChrome();
     else renderCurrentPage();
   }, 150);

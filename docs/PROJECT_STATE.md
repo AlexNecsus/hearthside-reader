@@ -4,7 +4,8 @@ Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
 Last updated: library moved from roaming to local AppData (exclusive-gate
-migration).
+migration); mixed page sizes (per-page frames and page sizes, book-view
+letterboxing).
 
 ---
 
@@ -161,6 +162,21 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   (`crash.log.migrating`), appended idempotently and only then deleted.
   `HEARTHSIDE_DATA_DIR` still wins and disables migration; outcomes are
   recorded in `migration.log`.
+- **Mixed page sizes** (branch `fix/mixed-size-pages`): `DocInfo.pageSizes`
+  exposes every page's displayed (post-/Rotate) size, collected on open via
+  `FPDF_GetPageSizeByIndexF` — dictionary-only work, no per-page load
+  (1200-page open incl. sizes measured at ~39 ms in `tests/perf.rs`; the
+  300-page cold-open probe stays ~74 ms against its 500 ms budget). The
+  one-page view now sizes `.page-wrap` from the *current* page and computes
+  fit width / fit page per page; slide slots are sized to the incoming page
+  and centered (uniform documents reduce to the old ±100% slide). Book view
+  keeps the flip engine's single reference sheet and draws each bitmap at
+  its own point size × zoom inside its half, centered and downscaled only
+  when it would overflow — correct but letterboxed. Uniform documents are
+  unchanged. `tools/e2e/mixed-sizes.test.mjs` checks bitmap aspect, frame
+  and text-layer alignment on every page in both fit modes and both book
+  spreads over the real app; it failed on the pre-fix build (page 2 bitmap
+  stuck at the first page's 0.77 aspect instead of 1.29).
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh
