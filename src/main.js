@@ -1782,6 +1782,17 @@ async function initWindowSlot() {
 
 async function boot() {
   if (!(await initWindowSlot())) return;
+  // Read the version from the bundle so the settings modal can never drift
+  // from tauri.conf.json/Cargo.toml again.
+  const app = window.__TAURI__.app;
+  if (app) {
+    app
+      .getVersion()
+      .then((version) => {
+        document.getElementById('app-version').textContent = `v${version}`;
+      })
+      .catch(() => {});
+  }
   const moon = document.querySelector('.moon');
   const phase = moonPhaseIndex();
   moon.dataset.phase = phase;

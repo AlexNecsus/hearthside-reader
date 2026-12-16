@@ -11,3 +11,11 @@ tools/flip-test/shots/
 
 # PDFium prebuilt binary (fetched by tools/fetch-pdfium.sh)
 src-tauri/pdfium/
+
+# editor / tooling state and local secrets
+.vscode/
+.idea/
+.env
+
+# Windows debug symbols
+*.pdb

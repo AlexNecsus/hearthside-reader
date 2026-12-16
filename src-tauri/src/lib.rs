@@ -90,6 +90,10 @@ pub fn run() {
             commands::get_third_party_notices,
         ])
         .setup(|app| {
+            // The engine resolves the bundled sample book (and only that)
+            // through the resource dir, which is correct on every install;
+            // dev builds fall back to the source asset when it is empty.
+            engine::set_resource_dir(app.path().resource_dir().ok());
             // Each instance needs its own WebView2 user data folder: UDFs
             // are exclusive per process, but Tauri's default is shared —
             // the second instance crashed at webview creation (crash.log

@@ -5,7 +5,8 @@ a milestone completes, a decision changes, or a new constraint is discovered.
 
 Last updated: library moved from roaming to local AppData (exclusive-gate
 migration); mixed page sizes (per-page frames and page sizes, book-view
-letterboxing).
+letterboxing); release polish (sample book resource, runtime version string,
+installer metadata).
 
 ---
 
@@ -203,6 +204,16 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   `get_third_party_notices` (bundled resource, source-tree fallback in dev).
   The vendored StPageFlip copies gained `LICENSE.StPageFlip` and upstream
   attribution/modification headers. E2E: `tools/e2e/licenses.test.mjs`.
+- **Release polish & repo hygiene** (branch `chore/repo-hygiene`): sample
+  book bundled as an app resource and resolved through the Tauri resource
+  dir at runtime — release builds no longer open the build machine's source
+  path — with an e2e test that opens it from an empty shelf; settings modal
+  reads its version via `app.getVersion()` (no hardcoded string) and the
+  lockfile root matches `package.json`; installer metadata (publisher,
+  copyright, category, short description, homepage) set for the bundles;
+  README status/prerequisites/sample-book wording refreshed (MSVC, Git Bash
+  tools, `&`-path and MSI troubleshooting); mockup text no longer claims a
+  CDN-loaded flip engine; `.gitignore` covers editor state, `.env` and PDBs.
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh

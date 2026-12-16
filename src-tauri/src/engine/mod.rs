@@ -57,6 +57,52 @@ pub fn data_dir() -> Option<PathBuf> {
         .or_else(|| dirs::data_local_dir().map(|d| d.join("hearthside")))
 }
 
+/// Resource directory of the running app, recorded once in `lib.rs::setup`.
+/// The release build resolves the bundled sample book from here; the
+/// compiled-in source path is only a dev fallback (it points at the build
+/// machine, so it does not exist on any other install).
+static RESOURCE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Bundled path of the sample book offered on an empty shelf.
+const SAMPLE_BOOK: &str = "assets/dev-book.pdf";
+
+/// Record where the app's bundled resources live. `None` means the path API
+/// had no answer; debug builds then fall back to the source tree, release
+/// builds do not.
+pub fn set_resource_dir(dir: Option<PathBuf>) {
+    // Called once at startup; a second call (tests) must not disturb it.
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+/// Path to the sample book offered on an empty shelf.
+///
+/// Release builds only ever use the bundled resource. The compiled-in source
+/// path points at the build machine, so falling back to it there would hide
+/// a missing or mis-mapped resource on every install except the machine that
+/// built the bundle. Debug builds (`cargo test`, `tauri dev`) fall back to the
+/// source asset so they work without a bundle step.
+fn sample_book_path() -> Result<PathBuf, String> {
+    let bundled = RESOURCE_DIR
+        .get()
+        .and_then(|dir| dir.as_ref())
+        .map(|dir| dir.join(SAMPLE_BOOK))
+        .filter(|path| path.exists());
+    if let Some(path) = bundled {
+        return Ok(path);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SAMPLE_BOOK);
+        if source.exists() {
+            return Ok(source);
+        }
+    }
+    // File name only: the resource directory is machine-specific and the
+    // user cannot act on a path they cannot see.
+    Err("sample book dev-book.pdf not found in the app resources — reinstall or rebuild the app"
+        .into())
+}
+
 /// Process-wide serialization for all PDFium access. PDFium is not
 /// thread-safe, and pdfium-render's `sync` feature only marks the types
 /// Send + Sync — it does NOT serialize calls (its marshall mutex is taken
@@ -279,8 +325,8 @@ impl EngineState {
         }
     }
 
-    /// Opens `path`, or the bundled development book when `None`. `None` is
-    /// the only path-shaped input that does not need a user choice (see
+    /// Opens `path`, or the bundled sample book when `None`. `None` is the
+    /// only path-shaped input that does not need a user choice (see
     /// [`crate::auth`]): it always resolves to the bundled sample asset, never
     /// to a path supplied over IPC. `Some` exists for the bundled test suite;
     /// production callers use [`EngineState::open_path`]. Replaces any
@@ -291,10 +337,7 @@ impl EngineState {
     /// an unlock prompt.
     pub fn open(&self, path: Option<String>, password: Option<String>) -> Result<DocInfo, String> {
         match path {
-            None => self.open_absolute(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dev-book.pdf"),
-                password,
-            ),
+            None => self.open_absolute(sample_book_path()?, password),
             Some(p) => self.open_path(PathBuf::from(p), password),
         }
     }
