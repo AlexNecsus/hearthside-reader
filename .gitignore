@@ -19,3 +19,5 @@ src-tauri/pdfium/
 
 # Windows debug symbols
 *.pdb
+# Tauri regenerates these on every build (tauri-build); the default template ignores them
+src-tauri/gen/schemas/
