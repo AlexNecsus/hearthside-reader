@@ -119,11 +119,10 @@ CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks(doc_id);";
 
 impl Store {
     /// Opens (creating if needed) the app database at
-    /// `%APPDATA%/hearthside/library.db`.
+    /// `%APPDATA%/hearthside/library.db`, or under `HEARTHSIDE_DATA_DIR`
+    /// when that override is set (see [`super::data_dir_override`]).
     pub fn open() -> Result<Store, String> {
-        let dir = dirs::data_dir()
-            .ok_or("cannot locate app data directory")?
-            .join("hearthside");
+        let dir = super::data_dir().ok_or("cannot locate app data directory")?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Store::open_at(dir.join("library.db"))

@@ -35,6 +35,9 @@ pub struct TextPageInfo {
     pub page_index: u16,
     /// Total chars on the page; 0 means scanned image (no text layer).
     pub char_count: i32,
+    /// True when the page has more chars than MAX_TEXT_CHARS_PER_PAGE and
+    /// the list below was cut short; `char_count` is still the real total.
+    pub truncated: bool,
     /// Displayed (post-rotation) page size in points — matches the bitmap.
     pub page_width: f32,
     pub page_height: f32,
@@ -52,6 +55,15 @@ struct CharBox {
     font_size: f32,
     angle_deg: f32,
 }
+
+/// Upper bound on chars collected from one page. A dense real page (A4 at
+/// 8 pt) is ~3-5k chars; even a poster of tiny type stays under ~50k, so
+/// 100k leaves ample headroom for legitimate documents. The cap matters
+/// because each char costs a PDFium FFI call (`loose_bounds`,
+/// `scaled_font_size`, …) made while PDFIUM_LOCK is held, which blocks all
+/// rendering: an untrusted page claiming millions of chars would stall the
+/// app, spike memory, and flood the frontend with DOM nodes.
+const MAX_TEXT_CHARS_PER_PAGE: usize = 100_000;
 
 /// Fraction of the font size that a baseline may drift while still counting
 /// as the same line.
@@ -78,7 +90,12 @@ pub fn extract_text_page(document: &PdfDocument, index: u16) -> Result<TextPageI
     };
 
     let mut chars: Vec<CharBox> = Vec::new();
+    let mut truncated = false;
     for ch in text.chars().iter() {
+        if chars.len() >= MAX_TEXT_CHARS_PER_PAGE {
+            truncated = true;
+            break;
+        }
         let Some(c) = ch.unicode_char() else { continue };
         // PDFium synthesizes \r\n at text-object boundaries; control chars
         // have no box on screen and would pollute line text.
@@ -104,6 +121,7 @@ pub fn extract_text_page(document: &PdfDocument, index: u16) -> Result<TextPageI
     Ok(TextPageInfo {
         page_index: index,
         char_count,
+        truncated,
         page_width: page.width().value,
         page_height: page.height().value,
         rotation_deg,

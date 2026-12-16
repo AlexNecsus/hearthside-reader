@@ -3,7 +3,10 @@ pub mod crash;
 pub mod store;
 pub mod text;
 
+use std::cell::Cell;
+use std::ffi::OsString;
 use std::io::Cursor;
+use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -18,6 +21,34 @@ pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
 
+/// Environment variable that redirects the app's data directory. See
+/// [`data_dir_override`].
+pub const DATA_DIR_ENV: &str = "HEARTHSIDE_DATA_DIR";
+
+/// Resolve the `HEARTHSIDE_DATA_DIR` value into a directory, if set.
+///
+/// This exists for tests (the e2e harness runs the real app against a
+/// throwaway directory instead of the user's library) and for portable
+/// installs that keep state beside the executable. It is not a security
+/// boundary: anyone able to set the user's environment already controls the
+/// process being launched, so honouring it adds no attack surface.
+pub fn data_dir_override(var: Option<OsString>) -> Option<PathBuf> {
+    let value = var?;
+    // Empty means "no override", so callers can pass the variable through
+    // without special-casing it.
+    if value.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(value))
+}
+
+/// Directory holding `library.db` and `crash.log`: the override when set,
+/// otherwise `%APPDATA%/hearthside`.
+pub fn data_dir() -> Option<PathBuf> {
+    data_dir_override(std::env::var_os(DATA_DIR_ENV))
+        .or_else(|| dirs::data_dir().map(|d| d.join("hearthside")))
+}
+
 /// Process-wide serialization for all PDFium access. PDFium is not
 /// thread-safe, and pdfium-render's `sync` feature only marks the types
 /// Send + Sync — it does NOT serialize calls (its marshall mutex is taken
@@ -26,8 +57,81 @@ use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
 /// document/page drops — must hold this lock.
 static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) fn pdfium_lock() -> std::sync::MutexGuard<'static, ()> {
-    PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn pdfium_lock() -> PdfiumGuard {
+    let guard = PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    HOLDS_PDFIUM_LOCK.with(|held| held.set(true));
+    PdfiumGuard { _guard: guard }
+}
+
+thread_local! {
+    /// Whether *this* thread holds PDFIUM_LOCK. A plain `try_lock` cannot
+    /// tell "held by me" from "held by another thread that is rendering
+    /// right now", and only the first makes closing a document safe.
+    static HOLDS_PDFIUM_LOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// PDFIUM_LOCK guard that also tracks per-thread ownership (see
+/// [`LockedDocument`]). Hold it like a `MutexGuard`: `let _pdf = pdfium_lock();`
+pub(crate) struct PdfiumGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for PdfiumGuard {
+    fn drop(&mut self) {
+        // Runs before `_guard` unlocks, so the flag never claims a lock
+        // this thread no longer holds.
+        HOLDS_PDFIUM_LOCK.with(|held| held.set(false));
+    }
+}
+
+/// Drops of [`LockedDocument`] on a thread that did not hold PDFIUM_LOCK.
+/// Expected to stay 0; exposed only so the hardening tests can observe it.
+static UNLOCKED_DOCUMENT_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+/// A loaded document that is always closed under PDFIUM_LOCK:
+/// `FPDF_CloseDocument` is FFI too, and PDFium is not thread-safe, so every
+/// drop path must hold the lock (lock order: doc → PDFIUM_LOCK).
+///
+/// If a drop path forgot the lock, `Drop` takes it itself before closing
+/// (taking it after `doc` keeps the established lock order) and counts the
+/// miss, so tests still flag the faulty path. The check is in release builds
+/// too: a thread-local read is negligible next to closing a document.
+struct LockedDocument(ManuallyDrop<PdfDocument<'static>>);
+
+impl LockedDocument {
+    fn new(document: PdfDocument<'static>) -> Self {
+        Self(ManuallyDrop::new(document))
+    }
+}
+
+impl std::ops::Deref for LockedDocument {
+    type Target = PdfDocument<'static>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for LockedDocument {
+    fn drop(&mut self) {
+        let _late_lock = if HOLDS_PDFIUM_LOCK.with(Cell::get) {
+            None
+        } else {
+            UNLOCKED_DOCUMENT_DROPS.fetch_add(1, Ordering::Relaxed);
+            #[cfg(debug_assertions)]
+            eprintln!("warning: PdfDocument dropped without PDFIUM_LOCK; taking it now");
+            Some(pdfium_lock())
+        };
+        // SAFETY: `drop` runs exactly once and `self.0` is never touched
+        // afterwards; the document is closed while the lock is held.
+        unsafe { ManuallyDrop::drop(&mut self.0) };
+    }
+}
+
+/// Number of loaded documents dropped without PDFIUM_LOCK so far.
+#[doc(hidden)]
+pub fn unlocked_document_drops() -> usize {
+    UNLOCKED_DOCUMENT_DROPS.load(Ordering::Relaxed)
 }
 
 /// Thread-safe handle to the loaded PDFium library (see PDFIUM_LOCK for how
@@ -101,7 +205,7 @@ pub struct RecentDocInfo {
 
 struct EngineDoc {
     id: String,
-    document: PdfDocument<'static>,
+    document: LockedDocument,
     page_count: u16,
 }
 
@@ -166,6 +270,7 @@ impl EngineState {
                 }
                 _ => format!("failed to open {}: {e}", path.display()),
             })?;
+            let document = LockedDocument::new(document);
 
             let (page_count, page_width, page_height) = {
                 let pages = document.pages();
@@ -185,15 +290,28 @@ impl EngineState {
             }
             s
         });
-        self.store
-            .upsert_document(&id, &path.to_string_lossy(), page_count)?;
+        // Every early return from here on must drop `document` while holding
+        // PDFIUM_LOCK (FPDF_CloseDocument is FFI and PDFium is not
+        // thread-safe) — hence the explicit drops instead of `?`.
+        if let Err(e) = self
+            .store
+            .upsert_document(&id, &path.to_string_lossy(), page_count)
+        {
+            let _pdf = pdfium_lock();
+            drop(document);
+            return Err(e);
+        }
 
-        let mut guard = self
-            .doc
-            .lock()
-            .map_err(|_| "engine state poisoned".to_string())?;
+        let mut guard = match self.doc.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                let _pdf = pdfium_lock();
+                drop(document);
+                return Err("engine state poisoned".to_string());
+            }
+        };
         // Replacing the doc drops the old one — FPDF_CloseDocument is FFI
-        // too, so take the lock.
+        // too, so take the lock (order: doc → PDFIUM_LOCK).
         let _pdf = pdfium_lock();
         *guard = Some(EngineDoc {
             id: id.clone(),
@@ -225,6 +343,11 @@ impl EngineState {
     /// serving from the LRU cache when possible and prefetching neighbouring
     /// pages in the background. Returns PNG bytes.
     pub fn render_page_png(&self, index: u16, scale: f32) -> Result<Arc<Vec<u8>>, String> {
+        // Callers pass JS numbers through IPC; reject NaN/inf instead of
+        // letting them reach the size arithmetic (clamp would mask them).
+        if !scale.is_finite() {
+            return Err(format!("invalid render scale: {scale}"));
+        }
         let scale = scale.clamp(0.25, 4.0);
         let bucket = bucket_for_scale(scale);
         let key: CacheKey = (index, bucket);
@@ -463,6 +586,18 @@ impl EngineState {
     }
 }
 
+impl Drop for EngineState {
+    /// A prefetch thread may hold the last `Arc` clone of `doc`; whichever
+    /// drops the `EngineDoc` last must still close the document under
+    /// PDFIUM_LOCK. Taking `doc` before PDFIUM_LOCK keeps the established
+    /// lock order (a prefetch thread holds `doc` while it takes PDFIUM_LOCK).
+    fn drop(&mut self) {
+        let mut guard = self.doc.lock().unwrap_or_else(|e| e.into_inner());
+        let _pdf = pdfium_lock();
+        *guard = None;
+    }
+}
+
 fn render_uncached(
     doc: &Arc<Mutex<Option<EngineDoc>>>,
     index: u16,
@@ -472,6 +607,19 @@ fn render_uncached(
     let doc = guard.as_ref().ok_or("no document open")?;
     render_page_at(&doc.document, index, bucket_scale(bucket))
 }
+
+/// Hard cap for one rendered side, in pixels. Page dimensions come from the
+/// untrusted PDF, so without a budget a huge MediaBox makes PDFium allocate a
+/// multi-GB bitmap (and `as_image()` + PNG encoding allocate more) — merely
+/// opening a document could OOM us through prefetch.
+const MAX_RENDER_SIDE: f64 = 16_384.0;
+/// Hard cap for width × height (≈200 MB as RGBA).
+const MAX_RENDER_PIXELS: f64 = 50_000_000.0;
+/// Smallest page side we render, in points (the PDF spec's minimum is 3).
+/// pdfium-render turns a target width back into a scale factor in f32
+/// (target / page width), so a subnormal page width would make that factor
+/// infinite and the reconstructed bitmap width i32::MAX.
+const MIN_PAGE_SIDE_PT: f64 = 1.0;
 
 fn render_page_at(
     document: &PdfDocument,
@@ -485,8 +633,33 @@ fn render_page_at(
             .get(index)
             .map_err(|_| format!("page {index} out of range"))?;
 
-        let width = (page.width().value * scale).round().max(1.0) as i32;
-        let height = (page.height().value * scale).round().max(1.0) as i32;
+        // Validate untrusted page geometry in f64 before any allocation.
+        let page_w = f64::from(page.width().value);
+        let page_h = f64::from(page.height().value);
+        let scale = f64::from(scale);
+        // Written so that NaN fails the check too.
+        let side_ok = |s: f64| s.is_finite() && s >= MIN_PAGE_SIDE_PT;
+        if !side_ok(page_w) || !side_ok(page_h) {
+            return Err(format!("page {index} has invalid dimensions"));
+        }
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(format!("invalid render scale: {scale}"));
+        }
+
+        // Downscale proportionally (never upscale) to fit the budget, so a
+        // pathological page still renders — just at lower resolution.
+        let want_w = page_w * scale;
+        let want_h = page_h * scale;
+        // Computing each ratio separately (instead of want_w * want_h)
+        // avoids overflow to inf for absurd pages.
+        let down = (MAX_RENDER_SIDE / want_w)
+            .min(MAX_RENDER_SIDE / want_h)
+            .min((MAX_RENDER_PIXELS / want_w / want_h).sqrt())
+            .min(1.0);
+        // floor() keeps the rounded size inside the budget; `max(1.0)` also
+        // absorbs the inf*0 = NaN case for extreme dimensions.
+        let width = (want_w * down).floor().max(1.0).min(MAX_RENDER_SIDE) as i32;
+        let height = (want_h * down).floor().max(1.0).min(MAX_RENDER_SIDE) as i32;
 
         let bitmap = page
             .render_with_config(
@@ -503,4 +676,42 @@ fn render_page_at(
         .write_to(&mut png, ImageFormat::Png)
         .map_err(|e| format!("PNG encode failed: {e}"))?;
     Ok(Arc::new(png.into_inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unset_override_is_ignored() {
+        assert_eq!(data_dir_override(None), None);
+    }
+
+    #[test]
+    fn empty_override_is_ignored() {
+        assert_eq!(data_dir_override(Some(OsString::new())), None);
+    }
+
+    #[test]
+    fn non_empty_override_is_used_verbatim() {
+        let raw = if cfg!(windows) {
+            r"C:\Users\tester\AppData\Local\Temp\hearthside-e2e"
+        } else {
+            "/tmp/hearthside-e2e"
+        };
+        assert_eq!(
+            data_dir_override(Some(OsString::from(raw))),
+            Some(PathBuf::from(raw))
+        );
+    }
+
+    #[test]
+    fn relative_override_is_not_resolved_against_cwd() {
+        // The harness passes absolute paths; keep the resolver pure.
+        let path = PathBuf::from("hearthside-data");
+        assert_eq!(
+            data_dir_override(Some(path.clone().into_os_string())),
+            Some(path)
+        );
+    }
 }

@@ -1,0 +1,7 @@
+# Shell scripts must keep LF: Git Bash on Windows fails on CRLF (`$'\r'`),
+# and core.autocrlf=true would otherwise convert them on checkout.
+*.sh text eol=lf
+
+# tauri-build regenerates these with LF on every build; pinning LF keeps a
+# Windows checkout from showing them as modified after each build.
+src-tauri/gen/schemas/*.json text eol=lf

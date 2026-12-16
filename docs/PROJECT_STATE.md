@@ -3,7 +3,7 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: v1.0.0 cut — version bumped, installers built, PRs #21/#22/#23 landing.
+Last updated: security hardening (PDFium pin + hash, CSP, render/text caps, e2e harness).
 
 ---
 
@@ -121,6 +121,18 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   semantics +2 per flip, riffle lands correctly, ribbon/bookmark,
   mode persistence. Text layer/selection/highlights in spread are
   stage-2 follow-up (they stay one-page-mode-only for now).
+- **Security hardening** (branch `fix/security-hardening`): PDFium pinned
+  to chromium/8206 with a per-platform SHA-256 check before extraction
+  (`tools/fetch-pdfium.sh`, offline tests in `tools/tests/`); CSP adds
+  `object-src 'none'; base-uri 'none'; form-action 'none'` and the missing
+  `connect-src ipc: http://ipc.localhost` (see §5); rusqlite 0.41 /
+  SQLite 3.54 (RUSTSEC-2026-0459); render size capped (16384 px side,
+  50 MP), non-finite scales and sub-point pages rejected; text extraction
+  capped at 100k chars/page (`truncated` flag); every `PdfDocument` is
+  closed under `PDFIUM_LOCK` (tracked per thread, self-healing). End-to-end
+  tests drive the real release build over WebView2 DevTools
+  (`tools/e2e/`, `npm run test:e2e`) against a throwaway
+  `HEARTHSIDE_DATA_DIR`.
 
 ### Next step
 **v1.0.0 shipped.** Remaining verification: clean install on a fresh
@@ -201,6 +213,13 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   the same mutex that guarantees slot exclusivity. Nothing app-side uses
   localStorage (all state is SQLite), so per-instance profiles share
   nothing.
+- **Tauri IPC needs `connect-src ipc: http://ipc.localhost`** — without it
+  `connect-src` falls back to `default-src 'self'`, the custom-protocol
+  fetch fails, and Tauri silently switches to the `postMessage` channel
+  (slower, and it JSON-serializes raw bytes). Symptom in DevTools: "IPC
+  custom protocol failed, Tauri will now use the postMessage interface
+  instead". The same warning also appears for requests aborted by a page
+  reload — e2e checks only the current document's log for that reason.
 - **CSP `style-src 'self'` blocks runtime `<style>` injection** — the
   StPageFlip fork injects its stylesheet as a `<style>` element at load;
   our CSP silently blocks it (fpages stay `display:none`/`position:
@@ -297,6 +316,9 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   `locked-book.pdf` (RC4-encrypted, password "hearthside")
 - `src-tauri/pdfium/` — PDFium DLL, gitignored; run `tools/fetch-pdfium.sh`
 - `tools/fetch-pdfium.sh` — fetches pinned bblanchon PDFium release
+  (SHA-256 verified); `tools/tests/fetch-pdfium.test.sh` — its offline tests
+- `tools/e2e/` — end-to-end tests over WebView2 DevTools (`harness.mjs`,
+  `pdf.mjs` generator, `*.test.mjs`); run after a release build
 - `tools/make-dev-book.mjs` / `make-test-corpus.mjs` / `make-locked-book.mjs`
   / `make-icon.mjs` — asset generators
 - `mockup/index.html` — interactive design mockup (throwaway UI code)

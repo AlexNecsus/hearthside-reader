@@ -3,7 +3,7 @@ name = "hearthside"
 version = "1.0.0"
 description = "A cozy pixel-art desktop PDF reader"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.89"
 
 [lib]
 name = "hearthside_lib"
@@ -25,7 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pdfium-render = { version = "0.8", features = ["sync"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 blake3 = "1"
 dirs = "6"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }

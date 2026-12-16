@@ -1,6 +1,7 @@
 //! Panic hook that appends a crash entry (payload, location, thread,
-//! backtrace) to `%APPDATA%/hearthside/crash.log`. A GUI build has no
-//! console — without a file log, panics vanish silently.
+//! backtrace) to `%APPDATA%/hearthside/crash.log` (or under
+//! `HEARTHSIDE_DATA_DIR` when set). A GUI build has no console — without a
+//! file log, panics vanish silently.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -38,7 +39,7 @@ pub fn install_hook() {
 }
 
 fn log_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("hearthside"))
+    super::data_dir()
 }
 
 fn format_entry(payload: &str, location: &str, thread: &str, secs: u64, backtrace: &str) -> String {
