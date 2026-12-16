@@ -209,10 +209,30 @@ pub async fn list_recent_documents(
     state.list_recent_documents()
 }
 
-/// This window's slot number (1..=5), claimed at startup via a named
-/// mutex. None means all slots were taken — the frontend shows the
-/// window-cap notice and closes itself.
+/// This window's slot number (1..=5), claimed at startup by holding a
+/// per-user lock file. The frontend must tell two "no slot" cases apart:
+/// `full` means all five are genuinely held (show the cap notice and close);
+/// `slot: null, full: false` means claiming failed for another reason (I/O
+/// error is in `error`) and the window should run normally.
+#[derive(serde::Serialize)]
+pub struct WindowSlot {
+    slot: Option<u16>,
+    full: bool,
+    error: Option<String>,
+}
+
 #[tauri::command]
-pub async fn window_slot() -> Result<Option<u16>, String> {
-    Ok(crate::instance::slot())
+pub async fn window_slot() -> Result<WindowSlot, String> {
+    Ok(match crate::instance::status() {
+        Some(claim) => WindowSlot {
+            slot: claim.slot(),
+            full: claim.full(),
+            error: claim.error().map(str::to_owned),
+        },
+        None => WindowSlot {
+            slot: None,
+            full: false,
+            error: Some("window slot was never claimed".into()),
+        },
+    })
 }

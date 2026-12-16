@@ -264,11 +264,13 @@ class App {
   }
 
   // Boot finishes when the first invoke (window_slot) has resolved and the
-  // slot chip is showing; that proves the IPC path is up, not just the DOM.
+  // frontend recorded the outcome: 'slot', 'full' (cap notice) or
+  // 'unavailable' (claim I/O error, window still runs). That proves the IPC
+  // path is up, not just the DOM.
   async #waitForBoot() {
     await this.waitFor(
       `document.readyState === 'complete' && !!window.__TAURI__ &&
-       document.getElementById('win-chip')?.hidden === false`,
+       ['slot', 'full', 'unavailable'].includes(document.documentElement.dataset.windowSlot)`,
       STARTUP_TIMEOUT_MS,
     );
   }
@@ -399,6 +401,20 @@ class App {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, Buffer.from(data, 'base64'));
     return filePath;
+  }
+
+  /**
+   * Resolve once the app process has exited on its own (e.g. the capped
+   * window closing itself); reject after `timeoutMs`.
+   */
+  async waitForAppExit(timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.#hasExited()) {
+      if (Date.now() >= deadline) {
+        throw new Error(`app process ${this.child?.pid} did not exit within ${timeoutMs} ms`);
+      }
+      await sleep(50);
+    }
   }
 
   #hasExited() {

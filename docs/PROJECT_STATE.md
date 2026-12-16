@@ -96,7 +96,8 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   stringified them (see §5) — every page silently failed to decode.
 - **Multi-window identity (cap 5) + real moon phases** (branch
   `feature/multi-windows-moon`, PR pending): named-mutex slots 1–5
-  (atomic claim, OS-released on exit/crash), titlebar chip in a palette
+  (atomic claim, OS-released on exit/crash; since replaced by per-user
+  lock files, see §5), titlebar chip in a palette
   color + OS title "Hearthside Reader #N" (user-approved), cap notice +
   ~3.5 s auto-close on a 6th launch (user-approved). Multi-window was
   actually BROKEN before this — the shared WebView2 UDF crashed the
@@ -209,8 +210,14 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   second `hearthside.exe` launch panicked at webview creation
   (0x8007139F — caught by the crash hook). Fix: create the window in
   `setup()` and give `WebviewWindowBuilder::data_directory` a
-  per-instance path (`app_local_data_dir()/instance-<slot>`) — unique by
-  the same mutex that guarantees slot exclusivity. Nothing app-side uses
+  per-instance path — unique by the same claim that guarantees slot
+  exclusivity. Now: slot N = an exclusively opened (share mode 0)
+  `app_local_data_dir()/slots/slot-N.lock` held for the process lifetime,
+  profile `window-<slot>` (renamed from `instance-<slot>` so an old
+  mutex-based build running alongside can never share a folder); only
+  "all five held" shows the cap notice, an I/O error runs unnumbered with a
+  pid-unique profile. Any same-user process can still block slots (DoS
+  only). Nothing app-side uses
   localStorage (all state is SQLite), so per-instance profiles share
   nothing.
 - **Tauri IPC needs `connect-src ipc: http://ipc.localhost`** — without it
