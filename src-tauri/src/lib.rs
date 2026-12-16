@@ -87,6 +87,7 @@ pub fn run() {
             commands::window_slot,
             commands::share_document,
             commands::share_recent,
+            commands::get_third_party_notices,
         ])
         .setup(|app| {
             // Each instance needs its own WebView2 user data folder: UDFs

@@ -1,3 +1,16 @@
+/*
+ * StPageFlip — https://github.com/Nodlik/StPageFlip
+ * Copyright (c) 2020 Nodlik. Licensed under the MIT License; the full text is
+ * in LICENSE.StPageFlip next to this file.
+ *
+ * Hearthside Reader ships a modified fork (modifications listed in
+ * docs/PROJECT_STATE.md):
+ *   - added a deterministic `singlePage` setting for one-page hosts;
+ *   - HTMLRender.clear() hides only the pages that were visible in the
+ *     previous frame (O(1)) instead of walking every page each frame.
+ * The mockup copy keeps the library's self-injected stylesheet (the app copy
+ * extracts it to src/vendor/page-flip.css for its CSP).
+ */
 var St = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;

@@ -54,6 +54,10 @@ const toolbar = document.getElementById('toolbar');
 const settingsBtn = document.getElementById('settings-btn');
 const settingsModal = document.getElementById('settings-modal');
 const settingsClose = document.getElementById('settings-close');
+const noticesLink = document.getElementById('third-party-licenses');
+const licensesModal = document.getElementById('licenses-modal');
+const licensesText = document.getElementById('licenses-text');
+const licensesClose = document.getElementById('licenses-close');
 const lamp = document.getElementById('lamp');
 const rain = document.getElementById('rain');
 
@@ -791,6 +795,31 @@ settingsClose.addEventListener('click', () => {
 });
 settingsModal.addEventListener('mousedown', (e) => {
   if (e.target === settingsModal) settingsModal.hidden = true;
+});
+
+// Third-party notices: read the bundled resource once, then keep it in the
+// DOM for the rest of the session. The backend falls back to the source-tree
+// file for dev builds, so this also works under `tauri build --no-bundle`.
+let noticesLoaded = false;
+
+async function showNotices() {
+  licensesModal.hidden = false;
+  if (noticesLoaded) return;
+  licensesText.textContent = 'Loading third-party licenses…';
+  try {
+    licensesText.textContent = await invoke('get_third_party_notices');
+    noticesLoaded = true;
+  } catch (error) {
+    licensesText.textContent = `Could not load the third-party notices: ${String(error)}`;
+  }
+}
+
+noticesLink.addEventListener('click', showNotices);
+licensesClose.addEventListener('click', () => {
+  licensesModal.hidden = true;
+});
+licensesModal.addEventListener('mousedown', (e) => {
+  if (e.target === licensesModal) licensesModal.hidden = true;
 });
 
 // Every open entry point funnels through here: `opening` is the command
@@ -1622,6 +1651,7 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'Escape':
       if (!drawer.hidden) drawer.hidden = true;
+      else if (!licensesModal.hidden) licensesModal.hidden = true;
       else if (!settingsModal.hidden) settingsModal.hidden = true;
       break;
   }

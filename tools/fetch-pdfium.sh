@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Fetches a prebuilt PDFium library (BSD-3-Clause, from bblanchon/pdfium-binaries)
-# into src-tauri/pdfium/. Re-run after bumping the version below.
+# into src-tauri/pdfium/, together with the licenses of PDFium and every library
+# compiled into it (licenses/). The packaging wrapper's own MIT license is kept
+# as LICENSE.pdfium-binaries. Re-run after bumping the version below.
 #
 # Usage: tools/fetch-pdfium.sh [platform]
 #   platform: bblanchon platform name, default win-x64 (e.g. mac-arm64, linux-x64)
@@ -44,6 +46,8 @@ sha256_of() {
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$ROOT/src-tauri/pdfium"
+NEW="$ROOT/src-tauri/pdfium.new"
+OLD="$ROOT/src-tauri/pdfium.old"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -67,12 +71,120 @@ echo "SHA-256 verified: $ACTUAL"
 
 tar -xzf "$TMP/pdfium.tgz" -C "$TMP"
 
-mkdir -p "$DEST"
-cp "$TMP/bin/pdfium.dll" "$DEST/" 2>/dev/null \
-  || cp "$TMP/lib/libpdfium.dylib" "$DEST/" 2>/dev/null \
-  || cp "$TMP/lib/libpdfium.so" "$DEST/"
-cp "$TMP/LICENSE" "$DEST/LICENSE.pdfium"
-cat "$TMP/VERSION" > "$DEST/VERSION.txt"
+# The archive's root LICENSE is the license of the bblanchon/pdfium-binaries
+# *packaging* (MIT), not PDFium's. PDFium's own BSD-3-Clause license, plus the
+# licenses of every library compiled into the DLL, live in licenses/. The app
+# ships these to the user, so a missing license is a hard failure — and the
+# whole install is assembled in $TMP first, so a failure here never leaves a
+# partial (or wrongly-labelled) src-tauri/pdfium/ behind.
+STAGE="$TMP/install"
+LIB_SRC=""
+for candidate in bin/pdfium.dll lib/libpdfium.dylib lib/libpdfium.so; do
+  if [ -f "$TMP/$candidate" ]; then
+    LIB_SRC="$TMP/$candidate"
+    break
+  fi
+done
+if [ -z "$LIB_SRC" ]; then
+  echo "archive has no PDFium library (looked for bin/pdfium.dll, lib/libpdfium.dylib, lib/libpdfium.so)" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+LIB_NAME="$(basename "$LIB_SRC")"
+if [ ! -f "$TMP/LICENSE" ] || [ ! -f "$TMP/VERSION" ]; then
+  echo "archive is missing its LICENSE or VERSION file" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+if [ ! -f "$TMP/licenses/pdfium.txt" ]; then
+  echo "archive has no licenses/pdfium.txt (PDFium's own license)" >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+
+mkdir -p "$STAGE/licenses"
+cp "$LIB_SRC" "$STAGE/"
+cp "$TMP/LICENSE" "$STAGE/LICENSE.pdfium-binaries"
+cp "$TMP/licenses/pdfium.txt" "$STAGE/LICENSE.pdfium"
+cat "$TMP/VERSION" > "$STAGE/VERSION.txt"
+cp "$TMP"/licenses/* "$STAGE/licenses/"
+
+# Install transactionally. The complete new tree is assembled beside the
+# destination, then swapped in by renaming:
+#   1. refuse to touch an install whose library is in use (a running app);
+#   2. stage everything in src-tauri/pdfium.new/;
+#   3. rename pdfium -> pdfium.old, then pdfium.new -> pdfium;
+#   4. roll the old tree back on any failure;
+#   5. delete pdfium.old only after the swap has succeeded.
+# A crash between the two renames leaves pdfium.old and no pdfium; the next
+# run restores it before doing anything else.
+
+if [ ! -d "$DEST" ] && [ -d "$OLD" ]; then
+  echo "Restoring the previous install left at $OLD by an interrupted run..."
+  if ! mv "$OLD" "$DEST"; then
+    echo "could not restore $OLD to $DEST; fix or remove it and re-run" >&2
+    exit 1
+  fi
+fi
+
+if [ -f "$DEST/$LIB_NAME" ]; then
+  # Open the library read-write without truncating it. On Windows a loaded
+  # DLL cannot be opened for writing, so this aborts before anything in
+  # src-tauri/ changes while the app is running.
+  if ! ( : <> "$DEST/$LIB_NAME" ) 2>/dev/null; then
+    echo "$DEST/$LIB_NAME is in use (is Hearthside Reader running?) or read-only." >&2
+    echo "Nothing was changed." >&2
+    exit 1
+  fi
+fi
+
+# A leftover pdfium.old (swap succeeded, cleanup failed) or a half-copied
+# pdfium.new must not block the swap.
+if [ -d "$OLD" ]; then
+  if ! rm -rf "$OLD"; then
+    echo "could not remove the stale $OLD; nothing was changed" >&2
+    exit 1
+  fi
+fi
+rm -rf "$NEW"
+mkdir -p "$NEW"
+if ! cp -R "$STAGE"/. "$NEW"/; then
+  rm -rf "$NEW"
+  echo "Could not assemble $NEW; nothing was changed." >&2
+  exit 1
+fi
+
+HAD_INSTALL=0
+if [ -d "$DEST" ]; then
+  HAD_INSTALL=1
+  if ! mv "$DEST" "$OLD"; then
+    rm -rf "$NEW"
+    echo "Could not move the existing install aside; nothing was changed." >&2
+    exit 1
+  fi
+fi
+
+if ! mv "$NEW" "$DEST"; then
+  rm -rf "$NEW"
+  if [ "$HAD_INSTALL" -eq 1 ]; then
+    if ! mv "$OLD" "$DEST"; then
+      echo "Install failed and the rollback failed: the previous install is at" >&2
+      echo "$OLD; move it back to $DEST by hand." >&2
+      exit 1
+    fi
+  fi
+  echo "Install failed; the previous install was restored." >&2
+  exit 1
+fi
+
+if [ -d "$OLD" ] && ! rm -rf "$OLD"; then
+  echo "The new install is in place, but the old one could not be removed:" >&2
+  echo "  $OLD" >&2
+  echo "Remove it by hand (a file in it may still be open)." >&2
+  exit 1
+fi
 
 echo "Installed to $DEST:"
 ls -la "$DEST"
+echo "Bundled library licenses in $DEST/licenses:"
+ls -la "$DEST/licenses"

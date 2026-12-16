@@ -1,4 +1,8 @@
-/* Styles for the vendored StPageFlip fork. Extracted from the injected
+/* Styles for the vendored StPageFlip fork — https://github.com/Nodlik/StPageFlip
+ * Copyright (c) 2020 Nodlik. Licensed under the MIT License; the full text is
+ * in LICENSE.StPageFlip next to this file.
+ *
+ * Modified for Hearthside Reader: these rules were extracted from the injected
  * <style> element at the end of page-flip.js because our CSP (style-src
  * 'self', no 'unsafe-inline') blocks runtime style injection —
  * a same-origin stylesheet passes CSP cleanly. Keep in sync if the fork

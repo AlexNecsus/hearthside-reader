@@ -1,5 +1,7 @@
+use std::path::PathBuf;
+
 use tauri::ipc::Response;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::auth::{ChosenDocument, TokenRegistry};
@@ -270,4 +272,36 @@ pub async fn share_recent(
     tauri::async_runtime::spawn_blocking(move || crate::share::share_recent(&app, &id))
         .await
         .map_err(|error| format!("share task failed: {error}"))?
+}
+
+/// The third-party license notices shipped with the installer (bundled
+/// resource). Installed and built apps have it in the resource directory
+/// beside the executable; `tauri dev` does not copy resources, so fall back
+/// to the source-tree file.
+#[tauri::command]
+pub async fn get_third_party_notices(app: tauri::AppHandle) -> Result<String, String> {
+    const NOTICES: &str = "THIRD_PARTY_NOTICES.txt";
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join(NOTICES));
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+    {
+        candidates.push(dir.join(NOTICES));
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(NOTICES));
+
+    for path in &candidates {
+        match std::fs::read_to_string(path) {
+            Ok(text) if !text.trim().is_empty() => return Ok(text),
+            Ok(_) => return Err(format!("{} is empty", path.display())),
+            Err(_) => continue,
+        }
+    }
+    Err(format!(
+        "{NOTICES} was not found beside the executable or in the source tree"
+    ))
 }

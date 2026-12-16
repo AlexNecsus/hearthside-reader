@@ -1,0 +1,7 @@
+https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/c87781251c135aa8d099da54b60287f4ff0ccf1c/LICENSE
+Taken verbatim from alloc-no-stdlib 3.0.0 in the local cargo registry
+(~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/alloc-no-stdlib-3.0.0/LICENSE).
+Both crates are published from the same repository, which keeps one shared root
+LICENSE; alloc-stdlib 0.3.0 nests below the repository root and its package does
+not include that file. alloc-no-stdlib 3.0.0 is the version alloc-stdlib 0.3.0
+depends on.

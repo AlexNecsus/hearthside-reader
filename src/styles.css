@@ -1201,6 +1201,30 @@ button.zoom-pct:hover {
   clip-path: none;
 }
 
+/* Third-party licenses viewer: a scrollable, read-only text pane. */
+.notices-card {
+  width: min(900px, 92vw);
+  max-height: 86vh;
+}
+
+.licenses-body {
+  overflow: auto;
+  background: var(--room);
+  border: 1px solid var(--panel-edge);
+  padding: 12px;
+  min-height: 120px;
+}
+
+.licenses-body pre {
+  margin: 0;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Settings modal rows */
 .set-row {
   display: flex;
@@ -1240,27 +1264,31 @@ button.zoom-pct:hover {
    classic scrollbars in WebView2). */
 .stage::-webkit-scrollbar,
 .shelf::-webkit-scrollbar,
-.drawer-list::-webkit-scrollbar {
+.drawer-list::-webkit-scrollbar,
+.licenses-body::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
 
 .stage::-webkit-scrollbar-track,
 .shelf::-webkit-scrollbar-track,
-.drawer-list::-webkit-scrollbar-track {
+.drawer-list::-webkit-scrollbar-track,
+.licenses-body::-webkit-scrollbar-track {
   background: var(--panel);
 }
 
 .stage::-webkit-scrollbar-thumb,
 .shelf::-webkit-scrollbar-thumb,
-.drawer-list::-webkit-scrollbar-thumb {
+.drawer-list::-webkit-scrollbar-thumb,
+.licenses-body::-webkit-scrollbar-thumb {
   background: var(--ink-dim);
   border: 2px solid var(--panel);
 }
 
 .stage::-webkit-scrollbar-thumb:hover,
 .shelf::-webkit-scrollbar-thumb:hover,
-.drawer-list::-webkit-scrollbar-thumb:hover {
+.drawer-list::-webkit-scrollbar-thumb:hover,
+.licenses-body::-webkit-scrollbar-thumb:hover {
   background: var(--teal);
 }
 
@@ -1269,6 +1297,8 @@ button.zoom-pct:hover {
 .shelf::-webkit-scrollbar-corner,
 .shelf::-webkit-scrollbar-button,
 .drawer-list::-webkit-scrollbar-corner,
-.drawer-list::-webkit-scrollbar-button {
+.drawer-list::-webkit-scrollbar-button,
+.licenses-body::-webkit-scrollbar-corner,
+.licenses-body::-webkit-scrollbar-button {
   display: none;
 }
