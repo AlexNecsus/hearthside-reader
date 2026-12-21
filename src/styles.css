@@ -243,18 +243,59 @@ body {
 .win-chip[data-slot='4'] { background: var(--rose); }
 .win-chip[data-slot='5'] { background: var(--paper); }
 
-/* Window-cap notice: covers the whole app when all 5 slots are taken. */
-.cap-notice {
+/* Dismissible toast: window-count warning, share results, small notices. */
+.toast {
   position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 10px;
-  background: var(--room);
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--panel);
   color: var(--ink);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 2px 2px 0 var(--panel-edge);
+  padding: 8px 14px;
+  font-size: 12px;
+  max-width: min(420px, 80vw);
   text-align: center;
+  transition: opacity 200ms;
+}
+
+.toast.fading {
+  opacity: 0;
+}
+
+[data-motion='off'] .toast {
+  transition: none;
+}
+
+.toast-action {
+  margin-left: 10px;
+  padding: 1px 6px;
+  background: none;
+  border: 1px solid var(--teal);
+  color: var(--teal-bright);
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--panel-2);
+}
+
+.toast-close {
+  margin-left: 8px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--ink-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.toast-close:hover {
+  color: var(--ink);
 }
 
 /* ============ SHELF VIEW (mockup port) ============ */
@@ -506,6 +547,40 @@ body {
   border: none;
   padding: 0;
   display: block;
+}
+
+/* shelf book wrapper: lets the removal × be a sibling of the book button
+   (nested <button>s are invalid); the × positions against this box */
+.book-wrap {
+  position: relative;
+}
+.book-rm {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--panel-edge);
+  color: var(--ink);
+  border: none;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.book:hover .book-rm,
+.book-rm:focus-visible {
+  opacity: 1;
+}
+
+[data-motion='off'] .book-rm {
+  transition: none;
 }
 
 .book:hover {
@@ -1244,20 +1319,6 @@ button.zoom-pct:hover {
   line-height: 1.6;
   border-top: 1px solid var(--panel-edge);
   padding-top: 10px;
-}
-
-/* Status line (both views) */
-.status {
-  position: fixed;
-  bottom: 12px;
-  left: 12px;
-  z-index: 35;
-  color: var(--ink-dim);
-  font-size: 12px;
-}
-
-.status:empty {
-  display: none;
 }
 
 /* Themed, square-edged scrollbars (color-scheme alone is unreliable for

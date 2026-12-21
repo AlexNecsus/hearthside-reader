@@ -27,8 +27,16 @@ use std::sync::OnceLock;
 #[cfg(windows)]
 use std::time::Duration;
 
-/// Maximum simultaneous windows (user decision: 5).
-pub const MAX_WINDOWS: u16 = 5;
+/// Above this many open windows the frontend shows a "may affect
+/// performance" warning — a nudge, not a limit (user decision: no cap).
+/// Only referenced from tests today; the frontend owns the threshold.
+#[allow(dead_code)]
+pub const WARN_THRESHOLD: u16 = 5;
+
+/// Slots are scanned 1..=SLOT_SCAN_BOUND. There is deliberately no
+/// user-facing cap (a warning replaces it); the bound only keeps a
+/// pathological loop finite — reaching it means something else is wrong.
+pub const SLOT_SCAN_BOUND: u16 = 128;
 
 /// A held slot. Dropping it releases the lock. The app instead stores it in
 /// [`CLAIMED`], whose static is never cleared — the OS releases the handle at
@@ -61,8 +69,10 @@ impl Drop for SlotGuard {
     }
 }
 
-/// Startup outcome. These three cases must stay distinct: only `Full` means
-/// the window cap was genuinely reached.
+/// Startup outcome. These three cases must stay distinct. There is no
+/// user-facing window cap anymore (a warning replaces it), so `Full` now
+/// only means the pathological [`SLOT_SCAN_BOUND`] was exhausted — an
+/// environment problem, not "five windows open".
 pub enum ClaimResult {
     Slot(SlotGuard),
     Full,
@@ -138,11 +148,13 @@ pub fn claim_in(slots_dir: &Path) -> ClaimResult {
     ClaimResult::Full
 }
 
-/// One lowest-first pass over the lock files. `Ok(None)` means every slot is
-/// held by some handle (possibly transiently — see [`claim_in`]).
+/// One lowest-first pass over the lock files. `Ok(None)` means every slot up
+/// to [`SLOT_SCAN_BOUND`] is held by some handle (possibly transiently — see
+/// [`claim_in`]); with no user-facing cap this only means "something is
+/// wrong", never "five windows are open".
 #[cfg(windows)]
 fn scan_slots(slots_dir: &Path) -> Result<Option<SlotGuard>, String> {
-    for number in 1..=MAX_WINDOWS {
+    for number in 1..=SLOT_SCAN_BOUND {
         match open_exclusive(&slots_dir.join(format!("slot-{number}.lock")))? {
             Some(handle) => return Ok(Some(SlotGuard { number, handle })),
             None => continue,
@@ -232,10 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn sequential_claims_fill_slots_then_full() {
+    fn sequential_claims_fill_slots_without_a_cap() {
+        // No user-facing cap: slots past the warn threshold still claim fine.
         let dir = scratch_dir("sequential");
         let mut held = Vec::new();
-        for expected in 1..=MAX_WINDOWS {
+        for expected in 1..=(WARN_THRESHOLD + 3) {
             let claim = claim_in(&dir);
             assert_eq!(
                 claim.slot(),
@@ -248,9 +261,9 @@ mod tests {
                 _ => unreachable!(),
             }
         }
-        let full = claim_in(&dir);
-        assert!(full.full(), "expected Full, got {}", describe(&full));
-        drop(held);
+        for claim in held {
+            drop(claim);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -288,7 +301,7 @@ mod tests {
         let dir = scratch_dir("stale");
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         // Simulate a crashed process: files exist but no handle holds them.
-        for number in 1..=MAX_WINDOWS {
+        for number in 1..=WARN_THRESHOLD {
             std::fs::write(dir.join(format!("slot-{number}.lock")), b"stale")
                 .expect("write stale lock file");
         }
@@ -307,7 +320,7 @@ mod tests {
     fn transient_holder_is_retried_not_treated_as_full() {
         let dir = scratch_dir("retry");
         let mut held = Vec::new();
-        for _ in 1..=MAX_WINDOWS {
+        for _ in 1..=SLOT_SCAN_BOUND {
             match claim_in(&dir) {
                 ClaimResult::Slot(guard) => held.push(guard),
                 other => panic!("expected a slot, got {}", describe(&other)),
@@ -315,7 +328,7 @@ mod tests {
         }
         // Release one slot from another thread shortly after the first scan:
         // a scanner's short-lived handle looks exactly like this to us.
-        let transient = held.pop().expect("all five slots held");
+        let transient = held.pop().expect("all slots held");
         let released = transient.number();
         let thread = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));

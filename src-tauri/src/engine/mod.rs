@@ -17,7 +17,7 @@ use image::ImageFormat;
 use pdfium_render::prelude::*;
 use serde::Serialize;
 
-pub use store::{Bookmark, Highlight, ReadingState, Store, ZoomMode};
+pub use store::{Bookmark, Highlight, ReadingState, RemovedDoc, Store, ZoomMode};
 pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
@@ -669,6 +669,18 @@ impl EngineState {
     pub fn list_highlights(&self) -> Result<Vec<Highlight>, String> {
         let id = self.current_doc_id()?;
         self.store.list_highlights(&id)
+    }
+
+    /// Removes a document and its annotations from the library (the file on
+    /// disk is never touched). Returns the undo payload.
+    pub fn remove_document(&self, id: &str) -> Result<RemovedDoc, String> {
+        self.store.delete_document(id)
+    }
+
+    /// Puts a removed document and its annotations back (undo of
+    /// [`Self::remove_document`]).
+    pub fn restore_document(&self, removed: &RemovedDoc) -> Result<(), String> {
+        self.store.restore_document(removed)
     }
 
     /// Recent documents for the shelf view, most recently opened first.

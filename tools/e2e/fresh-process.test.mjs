@@ -82,10 +82,10 @@ test('a shelf book opens in a fresh process from a different cwd', { skip }, asy
   fs.unlinkSync(path.join(dataDir, 'shelf-book.pdf'));
   await clickShelfBook(second, 'shelf-book.pdf');
   await second.waitFor(
-    `document.getElementById('status').textContent.includes('file not found')`,
+    `(document.querySelector('#toast .toast-text')?.textContent ?? '').includes('file not found')`,
     10_000,
   );
-  const message = await second.evaluate(`document.getElementById('status').textContent`);
+  const message = await second.evaluate(`document.querySelector('#toast .toast-text')?.textContent ?? ''`);
   assert.ok(message.includes('shelf-book.pdf'), `error must name the file: ${message}`);
   assert.equal(
     message.includes(dataDir),
