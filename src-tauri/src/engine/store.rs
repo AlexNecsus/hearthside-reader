@@ -78,6 +78,42 @@ pub struct RecentDoc {
     pub updated_at: i64,
 }
 
+/// Undo payload for a shelf removal: the document row plus its annotations,
+/// captured before deletion and round-tripped through the frontend.
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedDoc {
+    pub id: String,
+    pub path: String,
+    pub page_count: u16,
+    pub last_page: u16,
+    pub zoom_mode: String,
+    pub zoom_scale: f64,
+    pub updated_at: i64,
+    pub bookmarks: Vec<RemovedBookmark>,
+    pub highlights: Vec<RemovedHighlight>,
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedBookmark {
+    pub page: u16,
+    pub color: String,
+    pub label: Option<String>,
+    pub caption: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedHighlight {
+    pub page: u16,
+    pub color: String,
+    pub quads: String,
+    pub text: String,
+    pub created_at: i64,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -403,25 +439,149 @@ impl Store {
             .map_err(|e| format!("list highlights: {e}"))
     }
 
-    /// Deletes a document and its annotations from the library (shelf
-    /// removal). The file on disk is never touched.
-    pub fn delete_document(&self, id: &str) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
-        conn.execute("DELETE FROM bookmarks WHERE doc_id = ?1", params![id])
+    /// Removes a document and its annotations in ONE transaction (a busy
+    /// database rolls back whole, never half) and returns everything needed
+    /// to put it back — the undo payload, round-tripped via the frontend.
+    /// The file on disk is never touched.
+    pub fn delete_document(&self, id: &str) -> Result<RemovedDoc, String> {
+        let mut conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let tx = conn.transaction().map_err(|e| format!("begin remove: {e}"))?;
+        let (path, page_count, last_page, zoom_mode, zoom_scale, updated_at) = tx
+            .query_row(
+                "SELECT path, page_count, last_page, zoom_mode, zoom_scale, updated_at
+                 FROM documents WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("read document: {e}"))?
+            .ok_or("document not in library")?;
+        let bookmarks = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT page, color, label, caption, created_at
+                     FROM bookmarks WHERE doc_id = ?1 ORDER BY page",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![id], |row| {
+                    Ok(RemovedBookmark {
+                        page: row.get(0)?,
+                        color: row.get(1)?,
+                        label: row.get(2)?,
+                        caption: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("read bookmarks: {e}"))?
+        };
+        let highlights = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT page, color, quads, text, created_at
+                     FROM highlights WHERE doc_id = ?1 ORDER BY id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![id], |row| {
+                    Ok(RemovedHighlight {
+                        page: row.get(0)?,
+                        color: row.get(1)?,
+                        quads: row.get(2)?,
+                        text: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("read highlights: {e}"))?
+        };
+        tx.execute("DELETE FROM bookmarks WHERE doc_id = ?1", params![id])
             .map_err(|e| format!("delete bookmarks: {e}"))?;
-        conn.execute("DELETE FROM highlights WHERE doc_id = ?1", params![id])
+        tx.execute("DELETE FROM highlights WHERE doc_id = ?1", params![id])
             .map_err(|e| format!("delete highlights: {e}"))?;
-        conn.execute(
+        tx.execute(
             "DELETE FROM settings WHERE key = ?1",
             params![format!("scanned-dismissed:{id}")],
         )
         .map_err(|e| format!("delete setting: {e}"))?;
-        conn.execute("DELETE FROM documents WHERE id = ?1", params![id])
+        tx.execute("DELETE FROM documents WHERE id = ?1", params![id])
             .map_err(|e| format!("delete document: {e}"))?;
+        tx.commit().map_err(|e| format!("commit remove: {e}"))?;
+        Ok(RemovedDoc {
+            id: id.to_string(),
+            path,
+            page_count,
+            last_page,
+            zoom_mode,
+            zoom_scale,
+            updated_at,
+            bookmarks,
+            highlights,
+        })
+    }
+
+    /// Puts a removed document and its annotations back exactly (undo of
+    /// [`delete_document`]), in one transaction.
+    pub fn restore_document(&self, removed: &RemovedDoc) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|_| "store poisoned")?;
+        let tx = conn.transaction().map_err(|e| format!("begin restore: {e}"))?;
+        tx.execute(
+            "INSERT INTO documents (id, path, page_count, last_page, zoom_mode, zoom_scale, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                 last_page = excluded.last_page,
+                 zoom_mode = excluded.zoom_mode,
+                 zoom_scale = excluded.zoom_scale,
+                 updated_at = excluded.updated_at",
+            params![
+                removed.id,
+                removed.path,
+                removed.page_count,
+                removed.last_page,
+                removed.zoom_mode,
+                removed.zoom_scale,
+                removed.updated_at
+            ],
+        )
+        .map_err(|e| format!("restore document: {e}"))?;
+        for bm in &removed.bookmarks {
+            tx.execute(
+                "INSERT INTO bookmarks (doc_id, page, color, label, caption, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(doc_id, page) DO UPDATE SET
+                     color = excluded.color,
+                     label = excluded.label,
+                     caption = excluded.caption",
+                params![removed.id, bm.page, bm.color, bm.label, bm.caption, bm.created_at],
+            )
+            .map_err(|e| format!("restore bookmark: {e}"))?;
+        }
+        for hl in &removed.highlights {
+            tx.execute(
+                "INSERT INTO highlights (doc_id, page, color, quads, text, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![removed.id, hl.page, hl.color, hl.quads, hl.text, hl.created_at],
+            )
+            .map_err(|e| format!("restore highlight: {e}"))?;
+        }
+        tx.commit().map_err(|e| format!("commit restore: {e}"))?;
         Ok(())
     }
 
-    pub fn list_recent_documents(&self, limit: u32) -> Result<Vec<RecentDoc>, String> {        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
+    pub fn list_recent_documents(&self, limit: u32) -> Result<Vec<RecentDoc>, String> {
+        let conn = self.conn.lock().map_err(|_| "store poisoned")?;
         let mut stmt = conn
             .prepare(
                 "SELECT d.id, d.path, d.page_count, d.last_page, d.updated_at,

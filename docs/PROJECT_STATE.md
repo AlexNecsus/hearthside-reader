@@ -3,10 +3,8 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: library moved from roaming to local AppData (exclusive-gate
-migration); mixed page sizes (per-page frames and page sizes, book-view
-letterboxing); release polish (sample book resource, runtime version string,
-installer metadata).
+Last updated: shelf/window polish (F11 fullscreen, shelf × + undo toast,
+status line → sticky toast, window cap → warning); orwrkr review fixes.
 
 ---
 
@@ -98,6 +96,19 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
   screenshot-verified). Found & fixed a release-only render bug en route:
   brownfield IPC delivers raw bytes as number Arrays and `Blob()`
   stringified them (see §5) — every page silently failed to decode.
+- **Shelf/window polish** (branch `feature/shelf-window-polish`, PR #36):
+  F11 fullscreen toggle. Shelf books removable via a top-right × (a
+  SIBLING of the book button — nested `<button>`s are invalid HTML) with
+  an UNDO toast: the delete is one transaction returning the full undo
+  payload (document + bookmarks + highlights), `restore_document`
+  re-inserts it in one transaction. The old bottom-left status line is
+  gone — errors/results use a STICKY toast (auto-fade only for info
+  nudges like the window-count warning; toast timers reset on re-show;
+  sticky toasts dismiss by ×). Five-window hard cap removed (user
+  decision): slots scan to 128, window #6+ warns instead of being
+  blocked. orwrkr review fixes folded in: e2e tests no longer read the
+  deleted `#status`, delete is transactional, undo added, toast
+  dismissibility, doc drift.
 - **Multi-window identity (cap 5) + real moon phases** (branch
   `feature/multi-windows-moon`, PR pending): named-mutex slots 1–5
   (atomic claim, OS-released on exit/crash; since replaced by per-user
@@ -294,10 +305,11 @@ Then: Phase 2 re-evaluation (see `docs/research.md` §8).
   exclusivity. Now: slot N = an exclusively opened (share mode 0)
   `app_local_data_dir()/slots/slot-N.lock` held for the process lifetime,
   profile `window-<slot>` (renamed from `instance-<slot>` so an old
-  mutex-based build running alongside can never share a folder); only
-  "all five held" shows the cap notice, an I/O error runs unnumbered with a
-  pid-unique profile. Any same-user process can still block slots (DoS
-  only). Nothing app-side uses
+  mutex-based build running alongside can never share a folder); no hard
+  cap anymore — slots scan to 128 and window #6+ gets a warning toast
+  instead of being blocked (user decision; warn trigger is the slot
+  number, not the live window count — an accepted approximation). Any
+  same-user process can still block slots (DoS only). Nothing app-side uses
   localStorage (all state is SQLite), so per-instance profiles share
   nothing.
 - **Tauri IPC needs `connect-src ipc: http://ipc.localhost`** — without it

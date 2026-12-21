@@ -110,3 +110,36 @@ fn recent_documents_newest_first() {
     assert_eq!(recents[0].bookmark_count, 0);
     assert_eq!(recents[1].bookmark_count, 1, "bookmark counted on the shelf");
 }
+
+#[test]
+fn remove_and_restore_document_round_trips() {
+    let state = temp_engine("remove-restore");
+    state.open(None, None).expect("open dev book");
+    state.toggle_bookmark(1, None).expect("bookmark");
+    let quads = vec![[72.0f32, 660.0, 200.0, 14.0]];
+    state
+        .add_highlight(0, "teal".into(), quads.clone(), "kept text".into())
+        .expect("highlight");
+
+    let id = state.list_recent_documents().unwrap()[0].id.clone();
+    let removed = state.remove_document(&id).expect("remove");
+    assert_eq!(removed.bookmarks.len(), 1, "bookmark captured for undo");
+    assert_eq!(removed.highlights.len(), 1, "highlight captured for undo");
+    assert!(
+        state.list_recent_documents().unwrap().is_empty(),
+        "shelf is empty after removal"
+    );
+
+    state.restore_document(&removed).expect("restore");
+    let recents = state.list_recent_documents().unwrap();
+    assert_eq!(recents.len(), 1, "book back on the shelf");
+    assert_eq!(recents[0].bookmark_count, 1, "bookmark count back");
+
+    state.close();
+    state.open(None, None).expect("reopen");
+    assert_eq!(state.list_bookmarks().unwrap().len(), 1);
+    let hls = state.list_highlights().unwrap();
+    assert_eq!(hls.len(), 1);
+    assert_eq!(hls[0].quads, quads);
+    assert_eq!(hls[0].text, "kept text");
+}

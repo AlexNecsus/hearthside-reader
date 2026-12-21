@@ -174,7 +174,7 @@ async function showPage(index) {
     loadTextLayer(pageIndex);
     spPrefetch();
   } catch (err) {
-    if (my === requestId) showToast(String(err));
+    if (my === requestId) showToast(String(err), { sticky: true });
   }
 }
 
@@ -383,7 +383,7 @@ for (const swatch of selPopup.querySelectorAll('.swatch[data-color]')) {
       highlights = await invoke('list_highlights');
       renderHighlights();
     } catch (err) {
-      showToast(String(err));
+      showToast(String(err), { sticky: true });
     }
     sel.removeAllRanges();
     hideSelPopup();
@@ -418,7 +418,7 @@ hlRemoveBtn.addEventListener('click', async () => {
     highlights = await invoke('list_highlights');
     renderHighlights();
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
   hideHlPopup();
 });
@@ -458,7 +458,7 @@ bmToggle.addEventListener('click', async () => {
     refreshRibbon(true);
     renderDrawer();
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
 });
 
@@ -623,7 +623,7 @@ async function renderShelf() {
   try {
     recents = await invoke('list_recent_documents');
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
   shelfEmpty.hidden = recents.length > 0;
   let prevColor = null;
@@ -653,20 +653,6 @@ async function renderShelf() {
     prog.appendChild(bar);
 
     book.append(title, prog);
-    const rm = document.createElement('button');
-    rm.className = 'book-rm';
-    rm.textContent = '×';
-    rm.title = 'Remove from shelf';
-    rm.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try {
-        await invoke('remove_document', { id: d.id });
-        renderShelf();
-      } catch (err) {
-        showToast(String(err));
-      }
-    });
-    book.appendChild(rm);
     if (d.bookmarkCount > 0) {
       const tab = document.createElement('span');
       tab.className = 'bm-tab';
@@ -676,7 +662,41 @@ async function renderShelf() {
     }
     book.addEventListener('click', () => openRecent(d));
     shelfDocs.set(book, d);
-    shelfGrid.appendChild(book);
+    // The × is a SIBLING of the book button, not a child: nested <button>s
+    // are invalid HTML and screen readers would read it as part of the
+    // book's name. The undo payload stays in memory for the toast.
+    const wrap = document.createElement('div');
+    wrap.className = 'book-wrap';
+    wrap.appendChild(book);
+    const rm = document.createElement('button');
+    rm.className = 'book-rm';
+    rm.textContent = '×';
+    rm.title = 'Remove from shelf';
+    rm.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        const removed = await invoke('remove_document', { id: d.id });
+        renderShelf();
+        showToast(`${name} removed from shelf`, {
+          sticky: true,
+          action: {
+            label: 'UNDO',
+            fn: async () => {
+              try {
+                await invoke('restore_document', { removed });
+                renderShelf();
+              } catch (err) {
+                showToast(String(err), { sticky: true });
+              }
+            },
+          },
+        });
+      } catch (err) {
+        showToast(String(err), { sticky: true });
+      }
+    });
+    wrap.appendChild(rm);
+    shelfGrid.appendChild(wrap);
   }
   // Mockup's "+" tile — the shelf's own open affordance.
   const add = document.createElement('button');
@@ -857,7 +877,7 @@ async function openVia(opening, retry) {
       pwModal.hidden = false;
       pwInput.focus();
     } else {
-      showToast(msg);
+      showToast(msg, { sticky: true });
     }
   }
 }
@@ -933,7 +953,7 @@ openBtn.addEventListener('click', async () => {
     const chosen = await invoke('pick_document');
     if (chosen) openToken(chosen.token);
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
 });
 
@@ -946,7 +966,7 @@ listen('tauri://drag-leave', () => stage.classList.remove('drag-over'));
 listen('open-requested', (e) => {
   stage.classList.remove('drag-over');
   if (e.payload) openToken(e.payload.token);
-  else showToast('Drop a PDF file');
+  else showToast("Drop a PDF file", { sticky: true });
 });
 
 // --- Sharing ---
@@ -963,9 +983,9 @@ function shareStatus(info) {
 // Windows data package, and reports what it shared. Errors go to the toast.
 async function shareDocument() {
   try {
-    showToast(shareStatus(await invoke('share_document')));
+    showToast(shareStatus(await invoke("share_document")), { sticky: true });
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
 }
 
@@ -974,9 +994,9 @@ async function shareDocument() {
 // a path supplied by the page.
 async function shareRecent(d) {
   try {
-    showToast(shareStatus(await invoke('share_recent', { id: d.id })));
+    showToast(shareStatus(await invoke("share_recent", { id: d.id })), { sticky: true });
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
 }
 
@@ -985,11 +1005,11 @@ shareBtn.addEventListener('click', shareDocument);
 // The WebView2 context-menu item shares on its own thread, so its outcome
 // arrives as an event rather than an invoke rejection.
 listen('share-dry-run', (event) => {
-  showToast(shareStatus(event.payload));
+  showToast(shareStatus(event.payload), { sticky: true });
 });
 
 listen('share-error', (event) => {
-  showToast(String(event.payload));
+  showToast(String(event.payload), { sticky: true });
 });
 
 // --- Navigation ---
@@ -1208,7 +1228,7 @@ async function renderBookPage(i) {
     img.src = url;
     el.replaceChildren(img);
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
   }
 }
 
@@ -1396,7 +1416,7 @@ async function spRender(el, index) {
     img.src = url;
     el.dataset.page = String(index); // marks this slot's content for reuse
   } catch (err) {
-    showToast(String(err));
+    showToast(String(err), { sticky: true });
     img.style.visibility = '';
   }
 }
@@ -1611,6 +1631,13 @@ document.addEventListener('pointerup', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  // F11 toggles fullscreen everywhere (shelf included).
+  if (e.key === 'F11') {
+    e.preventDefault();
+    const w = window.__TAURI__.window.getCurrentWindow();
+    w.isFullscreen().then((f) => w.setFullscreen(!f)).catch(() => {});
+    return;
+  }
   // The shelf menu works with no document open, so it closes before the
   // reader-only shortcuts below.
   if (e.key === 'Escape' && !shelfMenu.hidden) {
@@ -1755,19 +1782,55 @@ function moonPhaseIndex(date = new Date()) {
   return Math.round(frac * 8) % 8;
 }
 
-// Dismissible toast for small non-blocking notices (window-count warning,
-// share results). Auto-fades; honors the motion setting.
-let toastTimer = null;
-function showToast(text, ms = 4000) {
+// Toast for small notices (window-count warning) and results/errors.
+// Result toasts are STICKY (stay until the × is clicked — they used to
+// persist on the old status line); info toasts auto-fade. Re-showing resets
+// both the hide and fade timers so a back-to-back message can't be eaten
+// by the previous one's fade-out.
+let toastHideTimer = null;
+let toastFadeTimer = null;
+function showToast(text, { ms = 4000, sticky = false, action = null } = {}) {
   const el = document.getElementById('toast');
-  el.textContent = text;
+  el.replaceChildren();
+  const span = document.createElement('span');
+  span.className = 'toast-text';
+  span.textContent = text;
+  el.appendChild(span);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'toast-action';
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => {
+      hideToast();
+      action.fn();
+    });
+    el.appendChild(btn);
+  }
+  if (sticky) {
+    const close = document.createElement('button');
+    close.className = 'toast-close';
+    close.textContent = '×';
+    close.title = 'Dismiss';
+    close.addEventListener('click', hideToast);
+    el.appendChild(close);
+  }
   el.hidden = false;
   el.classList.remove('fading');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.add('fading');
-    setTimeout(() => { el.hidden = true; }, motionMode === 'off' ? 0 : 220);
-  }, ms);
+  clearTimeout(toastHideTimer);
+  clearTimeout(toastFadeTimer);
+  if (!sticky) {
+    toastHideTimer = setTimeout(() => {
+      el.classList.add('fading');
+      toastFadeTimer = setTimeout(() => { el.hidden = true; }, motionMode === 'off' ? 0 : 220);
+    }, ms);
+  }
+}
+
+function hideToast() {
+  const el = document.getElementById('toast');
+  clearTimeout(toastHideTimer);
+  clearTimeout(toastFadeTimer);
+  el.hidden = true;
 }
 
 // Window identity: this process claimed a numbered slot by holding
@@ -1794,7 +1857,7 @@ async function initWindowSlot() {
   chip.textContent = claim.slot;
   window.__TAURI__.window.getCurrentWindow().setTitle(`Hearthside Reader #${claim.slot}`);
   if (claim.slot > 5) {
-    showToast('More than 5 reading windows may affect your PC performance.', 6000);
+    showToast("More than 5 reading windows may affect your PC performance.", { ms: 6000 });
   }
   return true;
 }

@@ -84,6 +84,7 @@ pub fn run() {
             commands::list_highlights,
             commands::list_recent_documents,
             commands::remove_document,
+            commands::restore_document,
             commands::migration_notice,
             commands::window_slot,
             commands::share_document,
@@ -108,9 +109,9 @@ pub fn run() {
                     None => app.path().app_local_data_dir()?,
                 };
             let claim = instance::claim(&webview_root.join("slots"));
-            // Only a genuinely full house gets the cap notice + auto-close.
-            // An I/O error while claiming is not the cap: log it and run with
-            // a throwaway profile instead of refusing to open a window.
+            // No hard cap anymore: past WARN_THRESHOLD the frontend only
+            // shows a performance toast. An I/O error while claiming is not a
+            // full house either: log it and run with a throwaway profile.
             // Slot folders are named `window-N`, not `instance-N`: an old
             // build (named mutexes) can run at the same time and still use
             // instance-N, and two processes must never share a UDF. Nothing

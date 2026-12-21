@@ -26,7 +26,7 @@ const SAMPLE_BOOK_READY = `(() => {
   return (
     document.getElementById('stage').hidden === false &&
     image?.naturalWidth > 0 &&
-    document.getElementById('status').textContent === ''
+    (document.querySelector('#toast .toast-text')?.textContent ?? '') === ''
   );
 })()`;
 

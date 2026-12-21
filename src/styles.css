@@ -269,6 +269,35 @@ body {
   transition: none;
 }
 
+.toast-action {
+  margin-left: 10px;
+  padding: 1px 6px;
+  background: none;
+  border: 1px solid var(--teal);
+  color: var(--teal-bright);
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--panel-2);
+}
+
+.toast-close {
+  margin-left: 8px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--ink-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.toast-close:hover {
+  color: var(--ink);
+}
+
 /* ============ SHELF VIEW (mockup port) ============ */
 .shelf {
   flex: 1;
@@ -520,8 +549,11 @@ body {
   display: block;
 }
 
-/* per-book removal: top-right ×, revealed on hover/keyboard focus.
-   z-index above the bookmark tab, which otherwise overlaps the corner. */
+/* shelf book wrapper: lets the removal × be a sibling of the book button
+   (nested <button>s are invalid); the × positions against this box */
+.book-wrap {
+  position: relative;
+}
 .book-rm {
   position: absolute;
   top: 3px;

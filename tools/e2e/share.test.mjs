@@ -29,7 +29,7 @@ const DRY_RUN = { HEARTHSIDE_SHARE_DRY_RUN: '1' };
 const DRY_RUN_STATUS = (fileName) => `Would share ${fileName} (1 item)`;
 
 const STATUS_IS = (text) =>
-  `document.getElementById('status').textContent === ${JSON.stringify(text)}`;
+  `document.querySelector("#toast .toast-text")?.textContent === ${JSON.stringify(text)}`;
 
 // waitForReader only waits for the reader to appear. Sharing before the
 // first page renders races the "Opening…"/"Rendering…" status line, so wait
@@ -39,7 +39,7 @@ async function waitForReaderReady(app) {
     `document.getElementById('stage').hidden === false &&
      document.getElementById('page-wrap').hidden === false &&
      document.getElementById('page-img').src.startsWith('blob:') &&
-     document.getElementById('status').textContent === ''`,
+     document.getElementById('toast').hidden`,
     20_000,
   );
 }
@@ -122,13 +122,13 @@ test('toolbar Share and Ctrl+Shift+S name the open PDF', { skip }, async (t) => 
   assert.equal(clicked, true, 'the reader toolbar must have a Share control');
   await app.waitFor(STATUS_IS(expectedStatus), 10_000);
   assert.equal(
-    await app.evaluate(`document.getElementById('status').textContent`),
+    await app.evaluate(`document.querySelector('#toast .toast-text')?.textContent ?? ''`),
     expectedStatus,
     'the toolbar must report the complete dry-run success message',
   );
 
   // Keyboard shortcut: same command, reached without the toolbar.
-  await app.evaluate(`document.getElementById('status').textContent = ''`);
+  await app.evaluate(`document.querySelector('#toast .toast-text').textContent = ''`);
   await app.evaluate(`(() => {
     window.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'S', ctrlKey: true, shiftKey: true, bubbles: true }),
@@ -136,7 +136,7 @@ test('toolbar Share and Ctrl+Shift+S name the open PDF', { skip }, async (t) => 
   })()`);
   await app.waitFor(STATUS_IS(expectedStatus), 10_000);
   assert.equal(
-    await app.evaluate(`document.getElementById('status').textContent`),
+    await app.evaluate(`document.querySelector('#toast .toast-text')?.textContent ?? ''`),
     expectedStatus,
     'Ctrl+Shift+S must report the complete dry-run success message',
   );
@@ -179,7 +179,7 @@ test('Share with no document open reports an error and keeps running', { skip },
 
   await app.evaluate(`document.getElementById('share-btn').click()`);
   await app.waitFor(
-    `/no document open/.test(document.getElementById('status').textContent)`,
+    `/no document open/.test(document.querySelector('#toast .toast-text')?.textContent ?? '')`,
     5000,
   );
 
@@ -274,7 +274,7 @@ test('shelf right-click menu shares the right-clicked book', { skip }, async (t)
   await app.evaluate(`document.getElementById('shelf-menu-share').click()`);
   const expected = DRY_RUN_STATUS('shelf-b.pdf');
   await app.waitFor(STATUS_IS(expected), 10_000);
-  assert.equal(await app.evaluate(`document.getElementById('status').textContent`), expected);
+  assert.equal(await app.evaluate(`document.querySelector('#toast .toast-text')?.textContent ?? ''`), expected);
   assert.equal(await app.evaluate(SHELF_MENU_CLOSED), true, 'sharing closes the menu');
   assert.equal(
     await app.evaluate(`document.getElementById('stage').hidden`),
@@ -335,7 +335,7 @@ test('shelf share names the right-clicked book, not the open one', { skip }, asy
 
   const expected = DRY_RUN_STATUS('shelf-b.pdf');
   await app.waitFor(STATUS_IS(expected), 10_000);
-  const status = await app.evaluate(`document.getElementById('status').textContent`);
+  const status = await app.evaluate(`document.querySelector('#toast .toast-text')?.textContent ?? ''`);
   assert.equal(status, expected);
   assert.ok(
     !status.includes('shelf-a.pdf'),
