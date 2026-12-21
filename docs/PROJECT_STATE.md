@@ -3,8 +3,9 @@
 Single source of truth for where the project stands. Update this file whenever
 a milestone completes, a decision changes, or a new constraint is discovered.
 
-Last updated: shelf/window polish (F11 fullscreen, shelf × + undo toast,
-status line → sticky toast, window cap → warning); orwrkr review fixes.
+Last updated: v1.1.0 — shelf/window polish merged (PR #36): F11
+fullscreen, shelf × + undo toast, status line → sticky toast, window cap →
+warning; orwrkr review fixes folded in.
 
 ---
 
