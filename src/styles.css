@@ -574,7 +574,7 @@ body {
   transition: opacity 120ms;
 }
 
-.book:hover .book-rm,
+.book-wrap:hover .book-rm,
 .book-rm:focus-visible {
   opacity: 1;
 }
