@@ -244,7 +244,7 @@ pub async fn restore_document(
 /// This window's slot number (unbounded in practice — scanned up to
 /// SLOT_SCAN_BOUND), claimed at startup by holding a
 /// per-user lock file. The frontend must tell two "no slot" cases apart:
-/// `full` means all five are genuinely held (show the cap notice and close);
+/// `full` means every scanned slot is held (run unnumbered, there is no cap);
 /// `slot: null, full: false` means claiming failed for another reason (I/O
 /// error is in `error`) and the window should run normally.
 #[derive(serde::Serialize)]
