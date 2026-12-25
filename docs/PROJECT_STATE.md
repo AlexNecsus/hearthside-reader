@@ -100,9 +100,10 @@ UI direction, stack comparison, feasibility, risk register, MVP spec, roadmap).
 - **Shelf/window polish** (branch `feature/shelf-window-polish`, PR #36):
   F11 fullscreen toggle. Shelf books removable via a top-right × (a
   SIBLING of the book button — nested `<button>`s are invalid HTML) with
-  an UNDO toast: the delete is one transaction returning the full undo
-  payload (document + bookmarks + highlights), `restore_document`
-  re-inserts it in one transaction. The old bottom-left status line is
+  an UNDO toast: the delete is one transaction, and the full undo
+  payload (document + bookmarks + highlights) stays in the engine's memory:
+  it holds the file path, so `restore_document` takes only the id of a
+  document this process removed. One UNDO covers several removals in a row. The old bottom-left status line is
   gone — errors/results use a STICKY toast (auto-fade only for info
   nudges like the window-count warning; toast timers reset on re-show;
   sticky toasts dismiss by ×). Five-window hard cap removed (user

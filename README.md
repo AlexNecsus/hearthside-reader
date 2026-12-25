@@ -68,8 +68,13 @@ the file onto the window.
   share that book without opening it. Either way the Windows Share sheet
   receives the PDF itself as a file (Mail, Nearby sharing, OneDrive, …),
   replacing WebView2's useless "share this page URL" menu entry. Sharing
-  fails with a status-line message when no document is open or the file has
+  fails with a message when no document is open or the file has
   moved; a shelf book whose file is gone has its menu actions disabled.
+- **Removing a book:** hover its spine and click the ×. Its bookmarks and
+  highlights go with it, the PDF file stays; **UNDO** in the message brings
+  everything back until you dismiss it, another message replaces it or the
+  app closes.
+- **Fullscreen:** F11.
 - **Motion:** title-bar button cycles FULL / RED / OFF (defaults to the OS
   reduced-motion preference).
 - **Scanned pages** (no text layer) get a one-line notice; dismissal is
