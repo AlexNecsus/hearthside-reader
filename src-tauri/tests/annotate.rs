@@ -122,15 +122,15 @@ fn remove_and_restore_document_round_trips() {
         .expect("highlight");
 
     let id = state.list_recent_documents().unwrap()[0].id.clone();
-    let removed = state.remove_document(&id).expect("remove");
-    assert_eq!(removed.bookmarks.len(), 1, "bookmark captured for undo");
-    assert_eq!(removed.highlights.len(), 1, "highlight captured for undo");
+    state.remove_document(&id).expect("remove");
+    assert!(state.list_bookmarks().unwrap().is_empty(), "bookmarks go with the book");
+    assert!(state.list_highlights().unwrap().is_empty(), "highlights go with the book");
     assert!(
         state.list_recent_documents().unwrap().is_empty(),
         "shelf is empty after removal"
     );
 
-    state.restore_document(&removed).expect("restore");
+    state.restore_document(&id).expect("restore");
     let recents = state.list_recent_documents().unwrap();
     assert_eq!(recents.len(), 1, "book back on the shelf");
     assert_eq!(recents[0].bookmark_count, 1, "bookmark count back");
@@ -142,4 +142,20 @@ fn remove_and_restore_document_round_trips() {
     assert_eq!(hls.len(), 1);
     assert_eq!(hls[0].quads, quads);
     assert_eq!(hls[0].text, "kept text");
+}
+
+#[test]
+fn restore_accepts_only_ids_this_process_removed() {
+    let state = temp_engine("restore-guard");
+    state.open(None, None).expect("open dev book");
+    let id = state.list_recent_documents().unwrap()[0].id.clone();
+
+    assert!(state.restore_document(&id).is_err(), "never removed");
+    assert!(state.restore_document("unknown").is_err(), "unknown id");
+
+    state.remove_document(&id).expect("remove");
+    assert!(state.remove_document(&id).is_err(), "already removed");
+    state.restore_document(&id).expect("a failed second removal keeps the undo");
+    assert!(state.restore_document(&id).is_err(), "undo works once");
+    assert_eq!(state.list_recent_documents().unwrap().len(), 1);
 }

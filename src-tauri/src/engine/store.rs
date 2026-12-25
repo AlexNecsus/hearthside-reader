@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,9 +79,9 @@ pub struct RecentDoc {
 }
 
 /// Undo payload for a shelf removal: the document row plus its annotations,
-/// captured before deletion and round-tripped through the frontend.
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// captured before deletion. Deliberately not serializable: it holds the
+/// file's path, so it must not travel through the webview.
+#[derive(Clone, Debug)]
 pub struct RemovedDoc {
     pub id: String,
     pub path: String,
@@ -92,10 +92,11 @@ pub struct RemovedDoc {
     pub updated_at: i64,
     pub bookmarks: Vec<RemovedBookmark>,
     pub highlights: Vec<RemovedHighlight>,
+    /// The "looks scanned" notice was dismissed for this document.
+    pub scanned_dismissed: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct RemovedBookmark {
     pub page: u16,
     pub color: String,
@@ -104,8 +105,7 @@ pub struct RemovedBookmark {
     pub created_at: i64,
 }
 
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct RemovedHighlight {
     pub page: u16,
     pub color: String,
@@ -441,11 +441,15 @@ impl Store {
 
     /// Removes a document and its annotations in ONE transaction (a busy
     /// database rolls back whole, never half) and returns everything needed
-    /// to put it back — the undo payload, round-tripped via the frontend.
+    /// to put it back — the undo payload.
     /// The file on disk is never touched.
     pub fn delete_document(&self, id: &str) -> Result<RemovedDoc, String> {
         let mut conn = self.conn.lock().map_err(|_| "store poisoned")?;
-        let tx = conn.transaction().map_err(|e| format!("begin remove: {e}"))?;
+        // Immediate: a deferred transaction that reads first cannot wait for
+        // another window's write, it fails with SQLITE_BUSY_SNAPSHOT.
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| format!("begin remove: {e}"))?;
         let (path, page_count, last_page, zoom_mode, zoom_scale, updated_at) = tx
             .query_row(
                 "SELECT path, page_count, last_page, zoom_mode, zoom_scale, updated_at
@@ -507,13 +511,22 @@ impl Store {
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(|e| format!("read highlights: {e}"))?
         };
+        let scanned_key = format!("scanned-dismissed:{id}");
+        let scanned_dismissed = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![scanned_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("read setting: {e}"))?;
         tx.execute("DELETE FROM bookmarks WHERE doc_id = ?1", params![id])
             .map_err(|e| format!("delete bookmarks: {e}"))?;
         tx.execute("DELETE FROM highlights WHERE doc_id = ?1", params![id])
             .map_err(|e| format!("delete highlights: {e}"))?;
         tx.execute(
             "DELETE FROM settings WHERE key = ?1",
-            params![format!("scanned-dismissed:{id}")],
+            params![scanned_key],
         )
         .map_err(|e| format!("delete setting: {e}"))?;
         tx.execute("DELETE FROM documents WHERE id = ?1", params![id])
@@ -529,6 +542,7 @@ impl Store {
             updated_at,
             bookmarks,
             highlights,
+            scanned_dismissed,
         })
     }
 
@@ -575,6 +589,14 @@ impl Store {
                 params![removed.id, hl.page, hl.color, hl.quads, hl.text, hl.created_at],
             )
             .map_err(|e| format!("restore highlight: {e}"))?;
+        }
+        if let Some(value) = &removed.scanned_dismissed {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![format!("scanned-dismissed:{}", removed.id), value],
+            )
+            .map_err(|e| format!("restore setting: {e}"))?;
         }
         tx.commit().map_err(|e| format!("commit restore: {e}"))?;
         Ok(())

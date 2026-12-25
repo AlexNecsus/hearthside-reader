@@ -5,6 +5,7 @@ pub mod store;
 pub mod text;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Cursor;
 use std::mem::ManuallyDrop;
@@ -17,7 +18,8 @@ use image::ImageFormat;
 use pdfium_render::prelude::*;
 use serde::Serialize;
 
-pub use store::{Bookmark, Highlight, ReadingState, RemovedDoc, Store, ZoomMode};
+pub use store::{Bookmark, Highlight, ReadingState, Store, ZoomMode};
+use store::RemovedDoc;
 pub use text::TextPageInfo;
 
 use cache::{bucket_for_scale, bucket_scale, CacheKey, RenderCache};
@@ -311,6 +313,10 @@ pub struct EngineState {
     cache: Arc<Mutex<RenderCache>>,
     store: Store,
     prefetch_in_flight: Arc<AtomicUsize>,
+    /// Shelf removals this process can still undo, by library id. Kept here
+    /// because the rows carry file paths, which the webview must neither see
+    /// nor supply (see [`crate::auth`]).
+    removed: Mutex<HashMap<String, RemovedDoc>>,
 }
 
 impl EngineState {
@@ -322,6 +328,7 @@ impl EngineState {
             cache: Arc::new(Mutex::new(RenderCache::new(CACHE_CAP_BYTES))),
             store,
             prefetch_in_flight: Arc::new(AtomicUsize::new(0)),
+            removed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -672,15 +679,23 @@ impl EngineState {
     }
 
     /// Removes a document and its annotations from the library (the file on
-    /// disk is never touched). Returns the undo payload.
-    pub fn remove_document(&self, id: &str) -> Result<RemovedDoc, String> {
-        self.store.delete_document(id)
+    /// disk is never touched) and remembers them for
+    /// [`Self::restore_document`].
+    pub fn remove_document(&self, id: &str) -> Result<(), String> {
+        let mut pending = self.removed.lock().map_err(|_| "undo state poisoned")?;
+        let removed = self.store.delete_document(id)?;
+        pending.insert(id.to_string(), removed);
+        Ok(())
     }
 
-    /// Puts a removed document and its annotations back (undo of
-    /// [`Self::remove_document`]).
-    pub fn restore_document(&self, removed: &RemovedDoc) -> Result<(), String> {
-        self.store.restore_document(removed)
+    /// Puts back a document and its annotations removed earlier by this
+    /// process. Any other id is refused. A failed restore can be retried.
+    pub fn restore_document(&self, id: &str) -> Result<(), String> {
+        let mut pending = self.removed.lock().map_err(|_| "undo state poisoned")?;
+        let removed = pending.get(id).ok_or("nothing to undo for this document")?;
+        self.store.restore_document(removed)?;
+        pending.remove(id);
+        Ok(())
     }
 
     /// Recent documents for the shelf view, most recently opened first.

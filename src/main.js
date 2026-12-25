@@ -616,15 +616,57 @@ function truncateSpine(name, heightPx) {
   return name.length > budget ? `${name.slice(0, budget - 1)}…` : name;
 }
 
+// Removals the visible toast can undo. Removing several books in a row keeps
+// one toast whose UNDO brings all of them back; any other toast ends the batch.
+let undoBatch = [];
+
+async function removeFromShelf(button, id, name) {
+  // A double click must not remove twice: the second call would fail and its
+  // error would replace the UNDO.
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await invoke('remove_document', { id });
+  } catch (err) {
+    button.disabled = false;
+    showToast(String(err), { sticky: true });
+    return;
+  }
+  const batch = [...undoBatch, id];
+  const text = batch.length === 1
+    ? `${name} removed from shelf`
+    : `${batch.length} books removed from shelf`;
+  showToast(text, { sticky: true, action: { label: 'UNDO', fn: () => undoRemovals(batch) } });
+  undoBatch = batch;
+  renderShelf();
+}
+
+async function undoRemovals(ids) {
+  for (const id of ids) {
+    try {
+      await invoke('restore_document', { id });
+    } catch (err) {
+      showToast(String(err), { sticky: true });
+    }
+  }
+  renderShelf();
+}
+
+let shelfRequest = 0;
+
 async function renderShelf() {
-  shelfGrid.innerHTML = '';
-  shelfDocs = new Map();
+  const my = ++shelfRequest;
   let recents = [];
   try {
     recents = await invoke('list_recent_documents');
   } catch (err) {
     showToast(String(err), { sticky: true });
   }
+  // Clear only once the list is here: two overlapping renders would otherwise
+  // both append and show every book twice.
+  if (my !== shelfRequest) return;
+  shelfGrid.innerHTML = '';
+  shelfDocs = new Map();
   shelfEmpty.hidden = recents.length > 0;
   let prevColor = null;
   for (const d of recents) {
@@ -664,7 +706,7 @@ async function renderShelf() {
     shelfDocs.set(book, d);
     // The × is a SIBLING of the book button, not a child: nested <button>s
     // are invalid HTML and screen readers would read it as part of the
-    // book's name. The undo payload stays in memory for the toast.
+    // book's name. The backend keeps the undo payload; the page has only ids.
     const wrap = document.createElement('div');
     wrap.className = 'book-wrap';
     wrap.appendChild(book);
@@ -672,29 +714,8 @@ async function renderShelf() {
     rm.className = 'book-rm';
     rm.textContent = '×';
     rm.title = 'Remove from shelf';
-    rm.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try {
-        const removed = await invoke('remove_document', { id: d.id });
-        renderShelf();
-        showToast(`${name} removed from shelf`, {
-          sticky: true,
-          action: {
-            label: 'UNDO',
-            fn: async () => {
-              try {
-                await invoke('restore_document', { removed });
-                renderShelf();
-              } catch (err) {
-                showToast(String(err), { sticky: true });
-              }
-            },
-          },
-        });
-      } catch (err) {
-        showToast(String(err), { sticky: true });
-      }
-    });
+    rm.setAttribute('aria-label', `Remove ${name} from shelf`);
+    rm.addEventListener('click', () => removeFromShelf(rm, d.id, name));
     wrap.appendChild(rm);
     shelfGrid.appendChild(wrap);
   }
@@ -1791,6 +1812,7 @@ let toastHideTimer = null;
 let toastFadeTimer = null;
 function showToast(text, { ms = 4000, sticky = false, action = null } = {}) {
   const el = document.getElementById('toast');
+  undoBatch = [];
   el.replaceChildren();
   const span = document.createElement('span');
   span.className = 'toast-text';
@@ -1828,6 +1850,7 @@ function showToast(text, { ms = 4000, sticky = false, action = null } = {}) {
 
 function hideToast() {
   const el = document.getElementById('toast');
+  undoBatch = [];
   clearTimeout(toastHideTimer);
   clearTimeout(toastFadeTimer);
   el.hidden = true;
