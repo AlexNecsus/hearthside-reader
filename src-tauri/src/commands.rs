@@ -219,23 +219,26 @@ pub async fn list_recent_documents(
 }
 
 /// Removes a document and its bookmarks/highlights from the shelf (one
-/// transaction). Returns the undo payload; the file on disk is never touched.
+/// transaction). The file on disk is never touched. The undo payload holds
+/// the file's path, so it stays in this process: the page gets nothing back
+/// and undoes the removal by library id.
 #[tauri::command]
 pub async fn remove_document(
     state: State<'_, EngineState>,
     id: String,
-) -> Result<crate::engine::RemovedDoc, String> {
+) -> Result<(), String> {
     state.remove_document(&id)
 }
 
-/// Puts a removed document and its annotations back (undo of
-/// [`remove_document`]).
+/// Puts back a document this window removed (undo of [`remove_document`]).
+/// Accepts only an id: a row supplied by the page could name any file, which
+/// `open_recent` would then open.
 #[tauri::command]
 pub async fn restore_document(
     state: State<'_, EngineState>,
-    removed: crate::engine::RemovedDoc,
+    id: String,
 ) -> Result<(), String> {
-    state.restore_document(&removed)
+    state.restore_document(&id)
 }
 
 /// This window's slot number (unbounded in practice — scanned up to

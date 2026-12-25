@@ -664,7 +664,7 @@ async function renderShelf() {
     shelfDocs.set(book, d);
     // The × is a SIBLING of the book button, not a child: nested <button>s
     // are invalid HTML and screen readers would read it as part of the
-    // book's name. The undo payload stays in memory for the toast.
+    // book's name. The backend keeps the undo payload; the page has only ids.
     const wrap = document.createElement('div');
     wrap.className = 'book-wrap';
     wrap.appendChild(book);
@@ -675,7 +675,7 @@ async function renderShelf() {
     rm.addEventListener('click', async (e) => {
       e.stopPropagation();
       try {
-        const removed = await invoke('remove_document', { id: d.id });
+        await invoke('remove_document', { id: d.id });
         renderShelf();
         showToast(`${name} removed from shelf`, {
           sticky: true,
@@ -683,7 +683,7 @@ async function renderShelf() {
             label: 'UNDO',
             fn: async () => {
               try {
-                await invoke('restore_document', { removed });
+                await invoke('restore_document', { id: d.id });
                 renderShelf();
               } catch (err) {
                 showToast(String(err), { sticky: true });
